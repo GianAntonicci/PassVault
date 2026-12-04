@@ -61,7 +61,10 @@ PassVault/
 │   ├── status_led.h      # Optional RGB status LED (LED_RGB_PIN)
 │   ├── ui_layout.h       # Shared screen geometry
 │   ├── touch_gesture.h   # Polled touch tap/swipe state machine
-│   ├── vault_core.h      # AES-256-CBC encryption, PBKDF2, NVS storage
+│   ├── secure_random.h   # secureRandom(): bootloader entropy when the radio is off
+│   ├── vault_core.h      # AES-256-CBC encryption, PBKDF2, NVS storage, field validation
+│   ├── vault_sync.h      # Device sync transport: EC J-PAKE, HKDF, AES-GCM, receipts
+│   ├── vault_sync_data.h # Sync payload encoding, validation and merge
 │   └── vault_web.h       # WiFi AP, WebServer, HTML SPA, REST API
 ├── src/
 │   └── main.cpp          # UI (TFT_eSPI), state machine, numpad, menus
@@ -94,7 +97,9 @@ ST_PIN_ENTRY  →  ST_MENU  →  ST_DETAIL
 - **keyboard.h** — Unified interface: `kbdBegin()`, `kbdPrint()`, `kbdWrite()`, `kbdConnected()`. Uses native USB HID on all supported ESP32-S3 boards (`KBD_USB_HID` in config.h).
 - **status_led.h** — `StatusLed::show()` drives an optional addressable RGB LED when `LED_RGB_PIN` is defined (no-op otherwise): red = locked, green = unlocked, blue = WiFi active. Toggle stored in NVS (`led`) and shown on the brightness screen.
 - **vault_core.h** — All encryption and persistence. AES key derived via PBKDF2-HMAC-SHA256 (20k iterations) from PIN + salt. Each credential is individually encrypted with a random IV. Storage format: `name|user|pass` → AES-256-CBC → hex string in NVS.
-- **vault_web.h** — WiFi AP with random 10-character password, WebServer with SPA in PROGMEM. REST API: `GET /api/list`, `GET /api/get?id=N`, `POST /api/save`, `POST /api/del?id=N`, `POST /api/export`, `POST /api/import` (encrypted JSON backup protected by a separate backup password). Limit of 1 client, auto-shutdown after 5 min idle.
+- **vault_web.h** — WiFi AP with random 10-character password, WebServer with SPA in PROGMEM. REST API: `GET /api/list`, `GET /api/get?id=N`, `POST /api/save`, `POST /api/del?id=N`, `POST /api/export`, `POST /api/import` (encrypted JSON backup protected by a separate backup password of at least 12 characters for export). Every request must have `Host` equal to `WiFi.softAPIP()` (optionally `:80`) and every `/api/*` request must send the per-session `X-PV-Token` injected into `GET /`; otherwise `403`. Responses send `X-Frame-Options: DENY`, nosniff and a CSP. Limit of 1 client, auto-shutdown after 5 min idle.
+- **vault_sync.h** — Sync protocol **v2** (breaking change from v1): EC J-PAKE (P-256) over the 12-digit code, HKDF-SHA256 with the receiver challenge into GCM/receipt/confirmation keys, mutual confirmation tags, one attempt per session, version mismatch refused on screen. The sync AP tries WPA2/WPA3 transition and falls back to WPA2.
+- **secure_random.h** — Use `secureRandom()` / `secureRandomBelow()` for every secret (salts, IVs, passwords, tokens, codes); never call `esp_random()` / `esp_fill_random()` directly.
 
 ### Layout
 
@@ -111,14 +116,18 @@ Layout is selected at compile time:
 - **PIN**: 6 digits (configurable up to 8). Double SHA-256 hash stored in NVS.
 - **Key derivation**: PBKDF2-HMAC-SHA256, 20,000 iterations, random 16-byte salt.
 - **Encryption**: AES-256-CBC with random IV per credential.
-- **Progressive lockout**: After 5 wrong attempts, 30s lockout doubling on each error. On the 10th error, full vault wipe.
+- **Progressive lockout**: After 5 wrong attempts, 30s lockout doubling on each error. On the 10th error, full vault wipe (`nvs_flash_erase_partition()` of the default NVS partition, then restart). Timers use elapsed-time comparisons (`millis() - start`).
+- **Backup KDF**: export iterations are calibrated on the device to about 4 s, clamped to [20k, 200k]; import accepts 1k–200k.
+- **Input validation**: name/user/pass are required, limited to 32/64/64 bytes, reject control characters, and `|` is only allowed in the password (last field). NVS values are range-checked on read.
+- **Plaintext hygiene**: build plaintext in `char[]` buffers and zero them; wipe secret-bearing `String`s with `wipeString()`.
 - **Auto-lock**: Locks and clears RAM after 60s of inactivity.
 - **Persistent counters**: Failed attempts survive reboot.
 
 ### Known limitations
 
-- Web UI uses plain HTTP (protected only by the AP's WPA2 password)
-- Flash dump allows offline PIN brute-force
+- Web UI uses plain HTTP (protected by the AP's WPA2 password, plus Host check and per-session token against CSRF/DNS rebinding)
+- Flash dump allows offline PIN brute-force; flash write access allows resetting the wrong-PIN counter
+- Sync protocol v2 cannot talk to firmware using sync v1
 - Flash encryption and Secure Boot are NOT enabled (they burn irreversible eFuses)
 - Only ASCII characters are supported by HID
 - HID keyboard layout assumes US International
@@ -150,7 +159,7 @@ Layout is selected at compile time:
 - Screen/interaction features go in `main.cpp`
 - Maintain compatibility with all eight supported profiles (use `#ifdef` when needed)
 - New API endpoints must be registered in `startWeb()` inside `vault_web.h`
-- Credential limits: name 32 chars, user/pass 64 chars, max 30 credentials
+- Credential limits: name 32 bytes, user/pass 64 bytes, max 30 credentials; no control characters and no `|` in name/user
 
 ## Build and upload
 
