@@ -17,7 +17,8 @@ fakes = r'''
 using std::min;
 unsigned long now=100;
 unsigned long millis() { return now; }
-uint32_t esp_random() { static uint32_t x=1234; x=x*1664525+1013904223;return x; }
+uint32_t fakeRandom() { static uint32_t x=1234; x=x*1664525+1013904223;return x; }
+uint32_t secureRandomBelow(uint32_t b) { return fakeRandom()%b; }
 constexpr int WIFI_OFF=0,WIFI_AP=1,WIFI_STA=2,WIFI_SCAN_FAILED=-2,WIFI_SCAN_RUNNING=-1;
 constexpr int WIFI_AUTH_WPA2_PSK=3,WL_CONNECTED=3;
 struct FakeWifi {

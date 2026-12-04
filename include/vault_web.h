@@ -490,7 +490,7 @@ void handleImport() {
 
 void genWebPass() {
   static const char cs[] = "abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXY346789";
-  for (int i = 0; i < AP_PASS_LEN; i++) webPass[i] = cs[esp_random() % (sizeof(cs) - 1)];
+  for (int i = 0; i < AP_PASS_LEN; i++) webPass[i] = cs[secureRandomBelow(sizeof(cs) - 1)];
   webPass[AP_PASS_LEN] = 0;
 }
 

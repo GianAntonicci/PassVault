@@ -68,7 +68,7 @@ int credCount = 0;
 uint8_t aesKey[32], salt[16];
 uint8_t creds[128];
 void mbedtls_platform_zeroize(void* p, size_t n) { memset(p, 0, n); }
-void esp_fill_random(void* p, size_t n) { memset(p, 42, n); }
+void secureRandom(void* p, size_t n) { memset(p, 42, n); }
 bool derivePinKey(const char* pin, const uint8_t* s, uint8_t* key, uint8_t* ver) {
   for (int i = 0; i < 32; ++i) { key[i] = pin[i % strlen(pin)] ^ s[i % 16]; ver[i] = key[i] ^ 123; }
   return true;

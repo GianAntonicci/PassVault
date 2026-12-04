@@ -9,6 +9,7 @@
 #include <mbedtls/platform_util.h>
 #include "config.h"
 #include "localization.h"
+#include "secure_random.h"
 
 enum CredentialCategory : uint8_t {
   CATEGORY_NONE, CATEGORY_SOCIAL, CATEGORY_EMAIL, CATEGORY_BANK, CATEGORY_WORK, CATEGORY_COUNT
@@ -143,7 +144,7 @@ String encryptData(const char* plain, const uint8_t* key = aesKey) {
   memset(buf + pLen, pad, pad);
 
   uint8_t iv[16];
-  esp_fill_random(iv, 16);
+  secureRandom(iv, 16);
 
   mbedtls_aes_context aes;
   mbedtls_aes_init(&aes);
@@ -303,7 +304,7 @@ PinChangeResult changePin(const char* pin) {
   Preferences next;
   if (!next.begin("pvnext", false)) return PIN_CHANGE_FAILED;
   uint8_t newSalt[16], key[32], verifier[32];
-  esp_fill_random(newSalt, sizeof(newSalt));
+  secureRandom(newSalt, sizeof(newSalt));
   bool ok = next.clear() && derivePinKey(pin, newSalt, key, verifier);
   for (int i = 0; ok && i < credCount; i++) {
     char name[5]; snprintf(name, sizeof(name), "c%d", i);
@@ -389,7 +390,7 @@ void storageWipe() {
 
 void setupPin(const char* pin) {
   uint8_t verifier[32];
-  esp_fill_random(salt, 16);
+  secureRandom(salt, 16);
   deriveKeyV2(pin, verifier);
   prefs.putUChar("plen", strlen(pin));
   prefs.putUChar("ver", VAULT_FORMAT);
@@ -401,7 +402,7 @@ void setupPin(const char* pin) {
 void migrateV1(const char* pin) {
   loadCredentials();
   uint8_t verifier[32];
-  esp_fill_random(salt, 16);
+  secureRandom(salt, 16);
   deriveKeyV2(pin, verifier);
   for (int i = 0; i < credCount; i++) {
     String plain = String(creds[i].name) + "|" + creds[i].user + "|" + creds[i].pass;
@@ -625,7 +626,7 @@ void backupMac(const uint8_t* macKey, const String& saltHex,
 
 String exportBackup(const char* pw) {
   uint8_t bsalt[16], key[32], ver[32], macKey[32], mac[32];
-  esp_fill_random(bsalt, 16);
+  secureRandom(bsalt, 16);
   deriveBackupKeys(pw, bsalt, KDF_ITERS, key, ver, macKey);
   String saltHex = bytesToHex(bsalt, 16);
 

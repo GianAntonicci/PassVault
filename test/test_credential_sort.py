@@ -69,7 +69,7 @@ std::vector<String> encrypted;
 String encryptData(const char* s, const uint8_t* = nullptr) { encrypted.emplace_back(s);return String(s); }
 String decryptData(const String& s, const uint8_t* = nullptr) { return s; }
 constexpr int KDF_ITERS=20000;
-void esp_fill_random(void* p, size_t n) { memset(p,42,n); }
+void secureRandom(void* p, size_t n) { memset(p,42,n); }
 bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) { return memcmp(a,b,n)==0; }
 void deriveBackupKeys(const char*, const uint8_t*, int, uint8_t* key, uint8_t* ver, uint8_t* mac) {
   memset(key,1,32);memset(ver,2,32);memset(mac,3,32);

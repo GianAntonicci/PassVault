@@ -124,11 +124,8 @@ bool syncReceipt(bool verify) {
 void syncStartSender() {
   syncStop();
   syncStarted = syncProgress = millis();
-  for (int i = 0; i < 12; ) {
-    uint8_t n = (uint8_t)esp_random();
-    if (n < 250) syncCode[i++] = '0' + n % 10;
-  }
-  snprintf(syncSsid, sizeof(syncSsid), "PassVault-Sync-%06lX", (unsigned long)(esp_random() & 0xffffff));
+  for (int i = 0; i < 12; i++) syncCode[i] = '0' + secureRandomBelow(10);
+  snprintf(syncSsid, sizeof(syncSsid), "PassVault-Sync-%06lX", (unsigned long)secureRandomBelow(0x1000000));
   WiFi.persistent(false);
   WiFi.mode(WIFI_AP);
   if (!WiFi.softAP(syncSsid, syncCode, 1, 0, 1)) {
@@ -152,7 +149,7 @@ void syncStartScan() {
 void syncConnect() {
   if (strlen(syncCode) != 12) return;
   if (!syncAllocate()) return;
-  esp_fill_random(syncChallenge, sizeof(syncChallenge));
+  secureRandom(syncChallenge, sizeof(syncChallenge));
   WiFi.begin(syncSsid, syncCode);
   syncProgress = millis();
   syncPhase = SYNC_CONNECTING;
@@ -163,7 +160,7 @@ void syncConfirmSend() {
   if (!syncClient.connected()) { syncFinish(false, tr(TXT_SYNC_DESTINATION_LOST)); return; }
   if (!syncAllocate()) return;
   memcpy(syncPacket, SYNC_MAGIC, 8);
-  esp_fill_random(syncPacket + 8, 28);
+  secureRandom(syncPacket + 8, 28);
   if (!syncEncode(syncPacket + SYNC_HEADER_SIZE) || !syncValidData(syncPacket + SYNC_HEADER_SIZE, SYNC_DATA_SIZE) || !syncCrypt(true)) {
     syncFinish(false, tr(TXT_SYNC_ENCRYPT_FAILED)); return;
   }
