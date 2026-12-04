@@ -1593,6 +1593,26 @@
       "バックアップを生成中...",
       "Backup wird erzeugt...",
       "Создание копии..."
+    ],
+    "sync_version": [
+      "Versão de sync incompatível",
+      "Incompatible sync version",
+      "Versión de sync incompatible",
+      "同步不匹配",
+      "Versione sync incompatibile",
+      "同期バージョン不一致",
+      "Sync-Version inkompatibel",
+      "Несовместимая версия"
+    ],
+    "sync_update_both": [
+      "Atualize os dois dispositivos",
+      "Update both devices",
+      "Actualiza ambos dispositivos",
+      "请更新所有设备",
+      "Aggiorna entrambi i dispositivi",
+      "すべての端末を更新してください",
+      "Beide Geräte aktualisieren",
+      "Обновите оба устройства"
     ]
   }
 }

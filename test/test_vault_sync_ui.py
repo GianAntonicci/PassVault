@@ -47,6 +47,7 @@ uint8_t syncChallenge[16]={};
 size_t syncOffset=0;
 int syncNetworkIndex=0,syncNetworkCount=2,syncAdded=0,syncSkipped=0;
 const char* syncMessage="Recebido";
+const char* syncDetail="";
 const char* npLabels[12]={"1","2","3","4","5","6","7","8","9","C","0","<"};
 int stopCalls=0,connectCalls=0,confirmCalls=0;
 void handleBack() {stopCalls++;}
@@ -57,7 +58,7 @@ void syncStop() {syncPhase=SYNC_OFF;}
 void syncStartSender() {syncPhase=SYNC_AP_WAIT;}
 void syncStartScan() {syncPhase=SYNC_SCANNING;}
 void syncConnect() {if(strlen(syncCode)==12){connectCalls++;syncPhase=SYNC_CONNECTING;}}
-void syncConfirmSend() {if(syncPhase==SYNC_WAIT_CONFIRM && syncOffset==16){confirmCalls++;syncPhase=SYNC_SENDING;}}
+void syncConfirmSend() {if(syncPhase==SYNC_WAIT_CONFIRM){confirmCalls++;syncPhase=SYNC_SENDING;}}
 '''
 checks = r'''
 int main() {
@@ -77,6 +78,14 @@ int main() {
         char result[64];snprintf(result,sizeof(result),tr(TXT_SYNC_ADDED),syncAdded);
         assert(lines[1]==tr(TXT_SYNC_RECEIVED) && lines[2]==result);
       }
+      if(phase==SYNC_WAIT_CONFIRM) assert(labels[0]==tr(TXT_SYNC_CONFIRM_SEND));
+      if(phase==SYNC_AP_WAIT) assert(labels.size()==1);
+      if(phase==SYNC_HANDSHAKE) assert(lines[1]==tr(TXT_SYNC_CONNECTING));
+    }
+    syncPhase=SYNC_FAILED;syncMessage=tr(TXT_SYNC_VERSION);syncDetail=tr(TXT_SYNC_UPDATE_BOTH);drawSync();
+    assert(lines[1]==tr(TXT_SYNC_VERSION) && lines[2]==tr(TXT_SYNC_UPDATE_BOTH));
+    syncDetail="";
+    {
     }
   }
   for(int phase=SYNC_CHOOSE;phase<=SYNC_FAILED;phase++) {

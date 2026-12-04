@@ -1009,13 +1009,14 @@ void drawSync() {
       syncLine(syncSsid, 36);
       syncLine(syncCode, 60, C_ACCENT);
       syncLine(tr(TXT_SYNC_ENTER_DESTINATION), 84);
-      if (syncPhase == SYNC_WAIT_CONFIRM && syncOffset == sizeof(syncChallenge)) {
+      if (syncPhase == SYNC_WAIT_CONFIRM) {
         syncLine(tr(TXT_SYNC_DESTINATION_CONNECTED), 106);
         btn(10, SYNC_ACTION_Y, SCR_W - 20, 28, tr(TXT_SYNC_CONFIRM_SEND), C_ACCENT);
       } else syncLine(tr(TXT_SYNC_WAIT_DESTINATION), 106);
       break;
     case SYNC_SCANNING: syncLine(tr(TXT_SYNC_SCANNING), 60); break;
-    case SYNC_CONNECTING: syncLine(tr(TXT_SYNC_CONNECTING), 60); break;
+    case SYNC_CONNECTING:
+    case SYNC_HANDSHAKE: syncLine(tr(TXT_SYNC_CONNECTING), 60); break;
     case SYNC_RECEIVING:
       syncLine(tr(TXT_SYNC_WAIT_SEND), 60);
       syncLine(tr(TXT_SYNC_CONFIRM_SOURCE), 86);
@@ -1026,9 +1027,11 @@ void drawSync() {
     case SYNC_FINISHED:
     case SYNC_FAILED: {
       syncLine(syncMessage, 42, syncPhase == SYNC_FAILED ? C_WARN : C_ACCENT);
+      int resultY = 70;
+      if (syncDetail[0]) { syncLine(syncDetail, 64, C_WARN); resultY = 92; }
       char result[64];
-      snprintf(result, sizeof(result), tr(TXT_SYNC_ADDED), syncAdded); syncLine(result, 70);
-      snprintf(result, sizeof(result), tr(TXT_SYNC_SKIPPED), syncSkipped); syncLine(result, 92);
+      snprintf(result, sizeof(result), tr(TXT_SYNC_ADDED), syncAdded); syncLine(result, resultY);
+      snprintf(result, sizeof(result), tr(TXT_SYNC_SKIPPED), syncSkipped); syncLine(result, resultY + 22);
       btn(10, SYNC_SECOND_Y, SCR_W - 20, 28, tr(TXT_SYNC_NEW_SESSION), C_ACCENT);
       break;
     }
@@ -1260,9 +1263,8 @@ void loop() {
   webTick();
   if (state == ST_SYNC) {
     SyncPhase previous = syncPhase;
-    bool ready = syncPhase == SYNC_WAIT_CONFIRM && syncOffset == sizeof(syncChallenge);
     syncTick();
-    if (previous != syncPhase || ready != (syncPhase == SYNC_WAIT_CONFIRM && syncOffset == sizeof(syncChallenge))) drawSync();
+    if (previous != syncPhase) drawSync();
     if ((syncPhase == SYNC_CHOOSE || syncPhase == SYNC_FINISHED || syncPhase == SYNC_FAILED) &&
         millis() - lastAction >= autoLockMs) { lockDevice(); return; }
   }
