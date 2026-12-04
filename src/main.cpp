@@ -58,7 +58,9 @@ char searchBuf[33] = "";
 int  filt[MAX_CREDS];
 int  filtCount = 0;
 
-unsigned long lockoutEnd = 0;
+bool lockoutActive = false;
+unsigned long lockoutStart = 0;
+unsigned long lockoutDuration = 0;
 unsigned long lockoutTick = 0;
 unsigned long lastAction = 0;
 
@@ -185,7 +187,7 @@ void clearPinBuffers() {
   pinPos = 0;
 }
 
-unsigned long lockoutDuration(int fails) {
+unsigned long lockoutMsFor(int fails) {
   if (fails < LOCKOUT_AFTER) return 0;
   unsigned long ms = LOCKOUT_MS;
   for (int i = LOCKOUT_AFTER; i < fails && ms < LOCKOUT_MAX_MS; i++) ms *= 2;
@@ -194,7 +196,8 @@ unsigned long lockoutDuration(int fails) {
 
 void drawLockout() {
   int fails = storageFails();
-  unsigned long left = lockoutEnd > millis() ? (lockoutEnd - millis() + 999) / 1000 : 0;
+  unsigned long elapsed = millis() - lockoutStart;
+  unsigned long left = elapsed < lockoutDuration ? (lockoutDuration - elapsed + 999) / 1000 : 0;
   char buf[128];
 
   tft.setTextDatum(MC_DATUM);
@@ -214,7 +217,9 @@ void drawLockout() {
 
 void startLockout(int fails) {
   cancelScreenFade();
-  lockoutEnd = millis() + lockoutDuration(fails);
+  lockoutStart = millis();
+  lockoutDuration = lockoutMsFor(fails);
+  lockoutActive = true;
   lockoutTick = 0;
   focusBegin(-1);
   tft.fillScreen(C_BG);
@@ -1226,15 +1231,15 @@ void loop() {
     drawDetailPassword();
   }
 
-  if (lockoutEnd > 0 && millis() < lockoutEnd) {
+  if (lockoutActive && millis() - lockoutStart < lockoutDuration) {
     if (millis() - lockoutTick >= 1000) {
       lockoutTick = millis();
       drawLockout();
     }
     return;
   }
-  if (lockoutEnd > 0) {
-    lockoutEnd = 0;
+  if (lockoutActive) {
+    lockoutActive = false;
     drawPinScreen(tr(TXT_ENTER_PIN));
   }
 
@@ -1250,7 +1255,7 @@ void loop() {
 
   if (state == ST_WEB && webShownLanguage != activeLanguage) drawWebScreen();
 
-  if (state == ST_WEB && millis() - max(lastAction, webLastRequest) > WEB_IDLE_MS) {
+  if (state == ST_WEB && millis() - lastAction > WEB_IDLE_MS && millis() - webLastRequest > WEB_IDLE_MS) {
     stopWeb();
     lockDevice();
     return;
