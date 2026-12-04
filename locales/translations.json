@@ -1553,6 +1553,36 @@
       "未確認: 端末を確認",
       "Unbestätigt: Gerät prüfen",
       "Нет подтверждения: проверьте"
+    ],
+    "invalid_length": [
+      "Nome até 32, usuário e senha até 64 caracteres",
+      "Name up to 32, user and password up to 64 characters",
+      "Nombre hasta 32, usuario y contraseña hasta 64 caracteres",
+      "名称最长32个字符，用户/密码最长64个字符",
+      "Nome fino a 32, utente e password fino a 64 caratteri",
+      "名前は32文字、ユーザーとパスワードは64文字まで",
+      "Name bis 32, Benutzer und Passwort bis 64 Zeichen",
+      "Имя до 32, пользователь и пароль до 64 символов"
+    ],
+    "invalid_pipe": [
+      "Nome e usuário não podem conter |",
+      "Name and user cannot contain |",
+      "Nombre y usuario no pueden contener |",
+      "名称/用户中不要使用 |",
+      "Nome e utente non possono contenere |",
+      "名前とユーザーに | は使えません",
+      "Name und Benutzer dürfen kein | enthalten",
+      "Имя и пользователь не могут содержать |"
+    ],
+    "invalid_control": [
+      "Caracteres de controle não são permitidos",
+      "Control characters are not allowed",
+      "No se permiten caracteres de control",
+      "输入中有无效字符",
+      "Caratteri di controllo non consentiti",
+      "無効な文字があります",
+      "Steuerzeichen sind nicht erlaubt",
+      "Управляющие символы запрещены"
     ]
   }
 }

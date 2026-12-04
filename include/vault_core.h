@@ -508,6 +508,27 @@ void loadCredentials() {
   }
 }
 
+enum CredentialFieldError : uint8_t { FIELD_OK, FIELD_EMPTY, FIELD_LENGTH, FIELD_PIPE, FIELD_CONTROL };
+const char* const FIELD_ERROR_CODES[] = { "", "empty", "length", "pipe", "control" };
+
+uint8_t credentialFieldError(const char* value, size_t maxLength, bool allowPipe) {
+  size_t length = strlen(value);
+  if (!length) return FIELD_EMPTY;
+  if (length > maxLength) return FIELD_LENGTH;
+  for (const char* c = value; *c; c++) {
+    if ((uint8_t)*c < 0x20 || *c == 0x7f) return FIELD_CONTROL;
+    if (*c == '|' && !allowPipe) return FIELD_PIPE;
+  }
+  return FIELD_OK;
+}
+
+uint8_t credentialError(const char* name, const char* user, const char* pass) {
+  uint8_t error = credentialFieldError(name, 32, false);
+  if (!error) error = credentialFieldError(user, 64, false);
+  if (!error) error = credentialFieldError(pass, 64, true);
+  return error;
+}
+
 bool setCredentialCategory(int idx, uint8_t category) {
   if (idx < 0 || idx >= MAX_CREDS || category >= CATEGORY_COUNT) return false;
   char key[4]; snprintf(key, sizeof(key), "t%d", idx);
@@ -518,7 +539,8 @@ bool setCredentialCategory(int idx, uint8_t category) {
 
 bool addCredential(const char* name, const char* user, const char* pass, bool favorite = false,
                    uint8_t category = CATEGORY_NONE) {
-  if (credCount >= MAX_CREDS || !setCredentialCategory(credCount, category)) return false;
+  if (credCount >= MAX_CREDS || credentialError(name, user, pass) ||
+      !setCredentialCategory(credCount, category)) return false;
   strncpy(creds[credCount].name, name, 32); creds[credCount].name[32] = 0;
   strncpy(creds[credCount].user, user, 64); creds[credCount].user[64] = 0;
   strncpy(creds[credCount].pass, pass, 64); creds[credCount].pass[64] = 0;
@@ -532,7 +554,7 @@ bool addCredential(const char* name, const char* user, const char* pass, bool fa
 
 bool updateCredential(int idx, const char* name, const char* user, const char* pass,
                       uint8_t category = CATEGORY_COUNT) {
-  if (idx < 0 || idx >= credCount) return false;
+  if (idx < 0 || idx >= credCount || credentialError(name, user, pass)) return false;
   if (category != CATEGORY_COUNT && !setCredentialCategory(idx, category)) return false;
   strncpy(creds[idx].name, name, 32); creds[idx].name[32] = 0;
   strncpy(creds[idx].user, user, 64); creds[idx].user[64] = 0;

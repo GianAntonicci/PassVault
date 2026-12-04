@@ -9,6 +9,7 @@ support = next(ast.literal_eval(n.value) for n in module.body
                if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'support' for t in n.targets))
 core = (root / 'include/vault_core.h').read_text()
 struct = core[core.index('enum CredentialCategory'):core.index('Preferences prefs;')]
+fields = core[core.index('enum CredentialFieldError'):core.index('bool setCredentialCategory')]
 data = (root / 'include/vault_sync_data.h').read_text().replace('#include "vault_core.h"', '')
 transport = '\n'.join(line for line in (root / 'include/vault_sync.h').read_text().splitlines()
                       if not line.startswith('#include'))
@@ -188,7 +189,7 @@ int main() {
 '''
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'transport.cpp'
-    src.write_text(support + '\n#include "localization.h"\n' + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + data + fakes + transport + checks)
+    src.write_text(support + '\n#include "localization.h"\n' + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + fields + data + fakes + transport + checks)
     exe = Path(tmp) / 'transport'
     subprocess.run(['c++', '-std=c++17', '-I', str(root / 'include'), str(src), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

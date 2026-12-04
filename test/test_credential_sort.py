@@ -214,6 +214,20 @@ int main() {
     server.args["category"]=String(type);handleSave();
     assert(server.status==200 && creds[0].category==type);
   }
+  struct { const char *name, *user, *pass, *err; } invalidFields[] = {
+    {"", "u", "p", "empty"}, {"n", "", "p", "empty"}, {"n", "u", "", "empty"},
+    {"bad|name", "u", "p", "pipe"}, {"n", "bad|user", "p", "pipe"},
+    {"tab\tname", "u", "p", "control"}, {"n", "u", "line\nbreak", "control"},
+    {"123456789012345678901234567890123", "u", "p", "length"}};
+  for(auto& f:invalidFields) {
+    server.args={{"id","-1"},{"name",f.name},{"user",f.user},{"pass",f.pass}};handleSave();
+    assert(server.status==400 && credCount==1 && server.response==String("{\"ok\":false,\"err\":\"")+f.err+"\"}");
+  }
+  server.args={{"id","-1"},{"name","n"},{"user","u"},{"pass",String(std::string("nul\0byte",8))}};handleSave();
+  assert(server.status==400 && credCount==1);
+  server.args={{"id","0"},{"name","Account"},{"user","u"},{"pass","p|ipe"}};handleSave();
+  assert(server.status==200 && std::string(creds[0].pass)=="p|ipe");
+  assert(!addCredential("bad|name","u","p") && !updateCredential(0,"n","u\x01","p"));
   server.args={{"mode","3"}};handleSortSave();
   assert(server.status==200 && credentialSort==SORT_CATEGORY);
   server.args["mode"]="4";handleSortSave();assert(server.status==400);

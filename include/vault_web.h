@@ -284,17 +284,27 @@ function genPass(){
   document.getElementById('f-pass').value=out.join('');
 }
 function closeForm(){document.getElementById('form-area').style.display='none'}
+const fieldErrors={empty:'fill_all',length:'invalid_length',pipe:'invalid_pipe',control:'invalid_control'};
+function utf8Length(s){return encodeURIComponent(s).replace(/%[0-9A-F]{2}/g,'x').length}
+function credError(n,u,p){
+  if(!n||!u||!p)return 'empty';
+  if(utf8Length(n)>32||utf8Length(u)>64||utf8Length(p)>64)return 'length';
+  if(/[\x00-\x1f\x7f]/.test(n+u+p))return 'control';
+  if(n.includes('|')||u.includes('|'))return 'pipe';
+  return '';
+}
 function saveCred(){
   const n=document.getElementById('f-name').value.trim();
   const u=document.getElementById('f-user').value.trim();
   const p=document.getElementById('f-pass').value.trim();
   const id=parseInt(document.getElementById('f-id').value);
-  if(!n||!u||!p){msg(tr('fill_all'),false);return}
+  const invalid=credError(n,u,p);
+  if(invalid){msg(tr(fieldErrors[invalid]),false);return}
   const body='id='+id+'&name='+encodeURIComponent(n)+'&user='+
     encodeURIComponent(u)+'&pass='+encodeURIComponent(p)+'&category='+document.getElementById('f-category').value;
   fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
-    .then(r=>r.json()).then(d=>{if(!d.ok)throw 0;msg(tr('saved'),true);closeForm();load();
-  }).catch(()=>msg(tr('error'),false));
+    .then(r=>r.json()).then(d=>{if(!d.ok)throw d.err;msg(tr('saved'),true);closeForm();load();
+  }).catch(e=>msg(tr(fieldErrors[e]||'error'),false));
 }
 function backupPw(){const p=document.getElementById('b-pw').value;
   if(p.length<8){msg(tr('backup_short'),false);return null}return p}
@@ -405,6 +415,14 @@ void handleSave() {
   String user = server.arg("user");
   String pass = server.arg("pass");
   int id = server.hasArg("id") ? server.arg("id").toInt() : -1;
+  uint8_t error = credentialError(name.c_str(), user.c_str(), pass.c_str());
+  if (!error && (name.length() != strlen(name.c_str()) || user.length() != strlen(user.c_str()) ||
+                 pass.length() != strlen(pass.c_str())))
+    error = FIELD_CONTROL;
+  if (error) {
+    server.send(400, "application/json", String("{\"ok\":false,\"err\":\"") + FIELD_ERROR_CODES[error] + "\"}");
+    return;
+  }
 
   uint8_t category = CATEGORY_COUNT;
   if (server.hasArg("category")) {
