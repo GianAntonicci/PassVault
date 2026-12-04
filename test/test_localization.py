@@ -44,7 +44,7 @@ struct Server {
   String arg(const char* key) { return args[key]; }
   void send(int code,const char*,const String& value) { status=code;body=value; }
 } server;
-void webTouch() {}
+bool webAccept(bool = true) { return true; }
 constexpr int C_BG=0,C_ACCENT=1,C_WARN=2,C_BTN=3,TC_DATUM=1;
 constexpr int ST_LANGUAGES=1,ST_SETTINGS=2;
 int state=ST_LANGUAGES;

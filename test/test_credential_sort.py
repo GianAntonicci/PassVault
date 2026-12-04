@@ -67,7 +67,7 @@ struct WebServerFake {
   String arg(const char* name) { return args[name]; }
   void send(int code, const char*, const String& text) { status=code;response=text; }
 } server;
-void webTouch() {}
+bool webAccept(bool = true) { return true; }
 constexpr int MAX_CREDS=30;
 std::vector<String> encrypted;
 String encryptData(const char* s, const uint8_t* = nullptr) { encrypted.emplace_back(s);return String(s); }

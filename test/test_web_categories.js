@@ -53,10 +53,11 @@ const context = vm.createContext({
   },
   setTimeout() {},
   fetch: async (url, options) => {
+    assert.equal(options.headers['X-PV-Token'], '@@PV_TOKEN@@');
     requests.push({url, options});
     let data;
     if (url === '/api/language') {
-      if (options) {
+      if (options.method === 'POST') {
         if (languageFail) return {ok: false};
         language = Number(new URLSearchParams(options.body).get('language'));
       }
