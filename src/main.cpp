@@ -264,7 +264,7 @@ void handlePinTouch(int tx, int ty) {
   }
 
   char digit = npLabels[key][0];
-  if (pinPos < pinLen) {
+  if (pinPos < pinLen && pinPos < PIN_LEN_MAX) {
     pinBuf[pinPos++] = digit;
     pinBuf[pinPos] = 0;
     drawPinBoxes();

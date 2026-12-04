@@ -135,6 +135,15 @@ String hashPinV1(const char* pin) {
   return hex;
 }
 
+constexpr size_t CIPHER_HEX_MAX = 512;
+
+int storedCount(Preferences& store) {
+  int count = store.getInt("cnt", 0);
+  if (count >= 0 && count <= MAX_CREDS) return count;
+  log_e("Corrupted credential count %d", count);
+  return count < 0 ? 0 : MAX_CREDS;
+}
+
 String encryptData(const char* plain, const uint8_t* key = aesKey) {
   size_t pLen = strlen(plain);
   uint8_t pad = 16 - (pLen % 16);
@@ -167,9 +176,10 @@ String encryptData(const char* plain, const uint8_t* key = aesKey) {
 }
 
 String decryptData(const String& hexData, const uint8_t* key = aesKey) {
-  if (hexData.length() < 34) return "";
+  if (hexData.length() < 64 || hexData.length() > CIPHER_HEX_MAX || hexData.length() % 32 != 0) return "";
   size_t totalBytes = hexData.length() / 2;
   uint8_t* raw = (uint8_t*)malloc(totalBytes);
+  if (!raw) return "";
   for (size_t i = 0; i < totalBytes; i++) {
     char h[3] = { hexData[i*2], hexData[i*2+1], 0 };
     raw[i] = strtoul(h, NULL, 16);
@@ -195,6 +205,11 @@ String decryptData(const String& hexData, const uint8_t* key = aesKey) {
   }
   size_t plainLen = cLen - pad;
   char* plain = (char*)malloc(plainLen + 1);
+  if (!plain) {
+    mbedtls_platform_zeroize(raw, totalBytes);
+    free(raw);
+    return "";
+  }
   memcpy(plain, cipher, plainLen);
   plain[plainLen] = 0;
   String result(plain);
@@ -246,7 +261,7 @@ void saveSingleCred(int idx);
 
 void finishMigration() {
   if (!prefs.isKey("pv2")) return;
-  int n = prefs.getInt("cnt", 0);
+  int n = storedCount(prefs);
   for (int i = 0; i < n; i++) {
     char mk[5], ck[5];
     sprintf(mk, "m%d", i);
@@ -266,7 +281,7 @@ bool finishPinChange() {
   uint8_t newSalt[16], verifier[32];
   int count = next.getInt("cnt", -1);
   uint8_t length = next.getUChar("plen", 0);
-  bool ok = count >= 0 && count <= MAX_CREDS && length > 0 && length <= PIN_LEN_MAX &&
+  bool ok = count >= 0 && count <= MAX_CREDS && length >= PIN_LEN_MIN && length <= PIN_LEN_MAX &&
             next.getBytes("salt2", newSalt, sizeof(newSalt)) == sizeof(newSalt) &&
             next.getBytes("pv2", verifier, sizeof(verifier)) == sizeof(verifier);
   for (int i = 0; ok && i < count; i++) {
@@ -362,7 +377,10 @@ bool storageHasPin() {
 }
 
 int storagePinLen() {
-  return prefs.getUChar("plen", prefs.isKey("pin") ? 4 : PIN_LEN);
+  int length = prefs.getUChar("plen", prefs.isKey("pin") ? PIN_LEN_MIN : PIN_LEN);
+  if (length >= PIN_LEN_MIN && length <= PIN_LEN_MAX) return length;
+  log_e("Corrupted PIN length %d", length);
+  return PIN_LEN;
 }
 
 int storageFails() {
@@ -421,9 +439,11 @@ void migrateV1(const char* pin) {
 
 bool verifyPin(const char* pin) {
   if (prefs.isKey("pv2")) {
-    prefs.getBytes("salt2", salt, 16);
     uint8_t stored[32], verifier[32];
-    prefs.getBytes("pv2", stored, 32);
+    if (prefs.getBytes("salt2", salt, 16) != 16 || prefs.getBytes("pv2", stored, 32) != 32) {
+      log_e("Corrupted PIN verifier");
+      return false;
+    }
     deriveKeyV2(pin, verifier);
     bool ok = ctEqual(stored, verifier, 32);
     mbedtls_platform_zeroize(verifier, sizeof(verifier));
@@ -431,9 +451,9 @@ bool verifyPin(const char* pin) {
     return ok;
   }
 
-  prefs.getBytes("salt", salt, 16);
+  if (prefs.getBytes("salt", salt, 16) != 16) return false;
   String stored = prefs.getString("pin", "");
-  if (stored.length() == 0) return false;
+  if (stored.length() != 64) return false;
   String h = hashPinV1(pin);
   if (h.length() != stored.length() ||
       !ctEqual((const uint8_t*)h.c_str(), (const uint8_t*)stored.c_str(), h.length()))
@@ -461,7 +481,7 @@ void saveSingleCred(int idx) {
 }
 
 void loadCredentials() {
-  credCount = prefs.getInt("cnt", 0);
+  credCount = storedCount(prefs);
   for (int i = 0; i < credCount; i++) {
     char key[4];
     sprintf(key, "f%d", i);

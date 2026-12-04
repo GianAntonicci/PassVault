@@ -13,6 +13,7 @@ web = (root / 'include/vault_web.h').read_text()
 api = (web[web.index('void handleSave() {'):web.index('void handleFavorite() {')]
        + web[web.index('void handleSortSave() {'):web.index('void handleGet() {')])
 crud = source[source.index('void saveSingleCred(int idx) {'):source.index('#define BACKUP_ITERS_MIN')]
+count = source[source.index('int storedCount('):source.index('String encryptData(')]
 support = r'''
 #include <cassert>
 #include <cstdint>
@@ -82,6 +83,7 @@ void backupMac(const uint8_t*, const String& seed, const String* entries, int n,
   for(int i=0;i<32;i++) out[i]=uint8_t(h >> ((i%4)*8));
 }
 void mbedtls_platform_zeroize(void* p, size_t n) { memset(p,0,n); }
+#define log_e(...) ((void)0)
 '''
 checks = r'''
 void order(std::initializer_list<int> expected) {
@@ -215,13 +217,15 @@ int main() {
   server.args={{"mode","3"}};handleSortSave();
   assert(server.status==200 && credentialSort==SORT_CATEGORY);
   server.args["mode"]="4";handleSortSave();assert(server.status==400);
+  prefs=Preferences{};prefs.putInt("cnt",MAX_CREDS+50);loadCredentials();assert(credCount==MAX_CREDS);
+  prefs.putInt("cnt",-3);loadCredentials();assert(credCount==0);
   std::cout << "PASS: API category validation and legacy clients; backup v1/v2/v3 compatibility, version binding, all categories, favorites, duplicates, passwords with pipes, malformed input; categories, groups, edits, deletion, missing/invalid types, write failures;  sorting, favorites, stable IDs, edits, usage persistence, legacy records, deletion, full vault and write failures\n";
 }
 '''
 with tempfile.TemporaryDirectory(prefix='passvault-sort-test-') as temp:
     cpp = Path(temp) / 'test.cpp'
     binary = Path(temp) / 'test'
-    cpp.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + settings + crud + backup + api + checks)
+    cpp.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + settings + count + crud + backup + api + checks)
     compiler = shutil.which('clang++') or shutil.which('g++')
     if not compiler:
         raise SystemExit('A C++17 compiler is required')

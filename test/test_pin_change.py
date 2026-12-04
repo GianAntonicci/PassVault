@@ -63,7 +63,8 @@ struct Preferences {
   size_t putString(const char* k, const String& s) { return putBytes(k, s.data(), s.size()); }
 };
 Preferences prefs;
-constexpr int MAX_CREDS = 30, PIN_LEN = 6, PIN_LEN_MAX = 8, VAULT_FORMAT = 2;
+constexpr int MAX_CREDS = 30, PIN_LEN_MIN = 4, PIN_LEN = 6, PIN_LEN_MAX = 8, VAULT_FORMAT = 2;
+#define log_e(...) ((void)0)
 int credCount = 0;
 uint8_t aesKey[32], salt[16];
 uint8_t creds[128];
