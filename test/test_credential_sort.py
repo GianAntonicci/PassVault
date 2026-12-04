@@ -165,8 +165,9 @@ int main() {
   for(int type=0;type<CATEGORY_COUNT;type++)
     assert(addCredential(("account"+std::to_string(type)).c_str(),"user","p|with|pipes",type%2,type));
   encrypted.clear();
-  String json=exportBackup("backup-password");
+  String json=exportBackup("backup-password",120000);
   assert(json.find("\"v\":3")!=std::string::npos);
+  assert(json.find("\"iter\":120000,")!=std::string::npos);
   assert(encrypted.size()==CATEGORY_COUNT);
   for(int type=0;type<CATEGORY_COUNT;type++)
     assert(encrypted[type]==std::to_string(type)+"|"+std::to_string(type%2)+"|account"+std::to_string(type)+"|user|p|with|pipes");
@@ -180,6 +181,11 @@ int main() {
   prefs=Preferences{};credCount=0;int skipped=0;
   assert(importBackup("pw",KDF_ITERS,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==CATEGORY_COUNT);
   assert(skipped==0);
+  prefs=Preferences{};credCount=0;
+  assert(importBackup("pw",BACKUP_ITERS_MAX,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==CATEGORY_COUNT);
+  assert(importBackup("pw",BACKUP_ITERS_MAX+1,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==-2);
+  prefs=Preferences{};credCount=0;
+  assert(importBackup("pw",KDF_ITERS,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==CATEGORY_COUNT);
   memset(creds,0,sizeof(creds));loadCredentials();
   for(int i=0;i<CATEGORY_COUNT;i++) {
     assert(creds[i].category==i && creds[i].favorite==bool(i%2));

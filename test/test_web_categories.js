@@ -113,6 +113,9 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(element('msg').textContent, catalog.strings[key][0]);
   }
 
+  element('b-pw').value = 'short-pw-11';
+  context.doExport();await settle();
+  assert.equal(element('msg').textContent, catalog.strings.backup_short[0]);
   element('b-pw').value = 'backup-password';
   for (const version of [1, 2, 3]) {
     const input = {value: 'backup.json', files: [{text: async () => JSON.stringify({

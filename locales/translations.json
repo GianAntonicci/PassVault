@@ -985,24 +985,24 @@
       "Заполните все поля"
     ],
     "backup_hint": [
-      "Senha do backup (mín. 8)",
-      "Backup password (min. 8)",
-      "Contraseña de copia (mín. 8)",
-      "备份密码（至少8位）",
-      "Password backup (min. 8)",
-      "バックアップパスワード（8文字以上）",
-      "Backup-Passwort (min. 8)",
-      "Пароль копии (мин. 8)"
+      "Senha do backup (mín. 12)",
+      "Backup password (min. 12)",
+      "Contraseña de copia (mín. 12)",
+      "备份密码（至少12位）",
+      "Password backup (min. 12)",
+      "バックアップパスワード（12文字以上）",
+      "Backup-Passwort (min. 12)",
+      "Пароль копии (мин. 12)"
     ],
     "backup_short": [
-      "Senha do backup: mínimo 8 caracteres",
-      "Backup password: at least 8 characters",
-      "Contraseña de copia: mínimo 8 caracteres",
-      "备份密码至少需要8个字符",
-      "Password backup: minimo 8 caratteri",
-      "バックアップパスワードは8文字以上",
-      "Backup-Passwort: mindestens 8 Zeichen",
-      "Пароль копии: минимум 8 символов"
+      "Senha do backup: mínimo 12 caracteres",
+      "Backup password: at least 12 characters",
+      "Contraseña de copia: mínimo 12 caracteres",
+      "备份密码至少需要12个字符",
+      "Password backup: minimo 12 caratteri",
+      "バックアップパスワードは12文字以上",
+      "Backup-Passwort: mindestens 12 Zeichen",
+      "Пароль копии: минимум 12 символов"
     ],
     "export": [
       "Exportar",
@@ -1583,6 +1583,16 @@
       "無効な文字があります",
       "Steuerzeichen sind nicht erlaubt",
       "Управляющие символы запрещены"
+    ],
+    "backup_generating": [
+      "Gerando backup...",
+      "Generating backup...",
+      "Generando copia...",
+      "正在生成备份...",
+      "Generazione backup...",
+      "バックアップを生成中...",
+      "Backup wird erzeugt...",
+      "Создание копии..."
     ]
   }
 }

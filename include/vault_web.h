@@ -12,6 +12,7 @@ extern int        credCount;
 extern bool addCredential(const char*, const char*, const char*, bool, uint8_t);
 extern bool updateCredential(int, const char*, const char*, const char*, uint8_t);
 extern bool deleteCredential(int);
+extern void webBusy(const char* message);
 
 WebServer server(80);
 bool      webRunning = false;
@@ -317,9 +318,9 @@ function saveCred(){
     .then(r=>r.json()).then(d=>{if(!d.ok)throw d.err;msg(tr('saved'),true);closeForm();load();
   }).catch(e=>msg(tr(fieldErrors[e]||'error'),false));
 }
-function backupPw(){const p=document.getElementById('b-pw').value;
-  if(p.length<8){msg(tr('backup_short'),false);return null}return p}
-function doExport(){const p=backupPw();if(!p)return;msg(tr('generating'),true);
+function backupPw(min){const p=document.getElementById('b-pw').value;
+  if(p.length<min){msg(tr(min>8?'backup_short':'backup_wrong'),false);return null}return p}
+function doExport(){const p=backupPw(12);if(!p)return;msg(tr('backup_generating'),true);
   fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:'pw='+encodeURIComponent(p)}).then(r=>{if(!r.ok)throw 0;return r.blob()}).then(b=>{
     const a=document.createElement('a');a.href=URL.createObjectURL(b);
@@ -328,7 +329,7 @@ function doExport(){const p=backupPw();if(!p)return;msg(tr('generating'),true);
     msg(tr('export_done'),true)}).catch(()=>msg(tr('export_error'),false));
 }
 function doImport(inp){const f=inp.files[0];inp.value='';if(!f)return;
-  const p=backupPw();if(!p)return;
+  const p=backupPw(8);if(!p)return;
   f.text().then(t=>{const j=JSON.parse(t);
     if(j.app!=='PassVault'||(j.v!==1&&j.v!==2&&j.v!==3)||!Array.isArray(j.creds))throw 0;
     let body='pw='+encodeURIComponent(p)+'&v='+j.v+'&iter='+j.iter+'&salt='+j.salt+'&ver='+j.ver+
@@ -499,9 +500,11 @@ void handleDel() {
 void handleExport() {
   webTouch();
   String pw = server.arg("pw");
-  if (pw.length() < 8) { wipeString(pw); server.send(400, "application/json", "{\"ok\":false}"); return; }
-  String json = exportBackup(pw.c_str());
+  if (pw.length() < BACKUP_PW_MIN) { wipeString(pw); server.send(400, "application/json", "{\"ok\":false}"); return; }
+  webBusy(tr(TXT_BACKUP_GENERATING));
+  String json = exportBackup(pw.c_str(), backupExportIterations());
   wipeString(pw);
+  webBusy(nullptr);
   server.sendHeader("Content-Disposition", "attachment; filename=\"passvault-backup.json\"");
   server.send(200, "application/json", json);
 }
@@ -510,7 +513,7 @@ void handleImport() {
   webTouch();
   String pw = server.arg("pw");
   int n = server.arg("n").toInt();
-  if (pw.length() < 8 || n < 0 || n > MAX_CREDS) {
+  if (pw.length() < BACKUP_PW_LEGACY_MIN || n < 0 || n > MAX_CREDS) {
     wipeString(pw);
     server.send(400, "application/json", "{\"ok\":false,\"err\":\"file\"}");
     return;
@@ -518,11 +521,13 @@ void handleImport() {
   static String entries[MAX_CREDS];
   for (int i = 0; i < n; i++) entries[i] = server.arg("c" + String(i));
   int skipped = 0;
+  webBusy(tr(TXT_IMPORTING));
   int r = importBackup(pw.c_str(), server.arg("iter").toInt(), server.arg("salt"),
                        server.arg("ver"), server.arg("mac"), entries, n, &skipped,
                        server.hasArg("v") ? server.arg("v").toInt() : 1);
   for (int i = 0; i < n; i++) entries[i] = "";
   wipeString(pw);
+  webBusy(nullptr);
   if (r < 0) {
     server.send(200, "application/json", r == -1 ? "{\"ok\":false,\"err\":\"pw\"}"
                                                  : "{\"ok\":false,\"err\":\"file\"}");

@@ -642,6 +642,10 @@ bool deleteCredential(int idx) {
 
 #define BACKUP_ITERS_MIN  1000
 #define BACKUP_ITERS_MAX  200000
+#define BACKUP_TARGET_MS  4000
+#define BACKUP_PROBE_ITERS 2000
+#define BACKUP_PW_MIN     12
+#define BACKUP_PW_LEGACY_MIN 8
 
 String bytesToHex(const uint8_t* b, size_t n) {
   String hex = "";
@@ -671,6 +675,18 @@ void deriveBackupKeys(const char* pw, const uint8_t* bsalt, int iters,
   mbedtls_platform_zeroize(master, sizeof(master));
 }
 
+int backupExportIterations() {
+  uint8_t probeSalt[16] = {}, out[32];
+  unsigned long started = micros();
+  mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, (const uint8_t*)"PassVault", 9,
+                                probeSalt, sizeof(probeSalt), BACKUP_PROBE_ITERS, sizeof(out), out);
+  unsigned long elapsed = max(1UL, micros() - started);
+  uint64_t scaled = (uint64_t)BACKUP_PROBE_ITERS * BACKUP_TARGET_MS * 1000ULL / elapsed;
+  int iters = scaled >= BACKUP_ITERS_MAX ? BACKUP_ITERS_MAX : max((int)scaled / 1000 * 1000, KDF_ITERS);
+  log_i("Backup KDF probe: %d iterations in %lu us, export uses %d", BACKUP_PROBE_ITERS, elapsed, iters);
+  return iters;
+}
+
 void backupMac(const uint8_t* macKey, const String& saltHex,
                const String* entries, int n, uint8_t* out) {
   mbedtls_md_context_t ctx;
@@ -686,10 +702,10 @@ void backupMac(const uint8_t* macKey, const String& saltHex,
   mbedtls_md_free(&ctx);
 }
 
-String exportBackup(const char* pw) {
+String exportBackup(const char* pw, int iters) {
   uint8_t bsalt[16], key[32], ver[32], macKey[32], mac[32];
   secureRandom(bsalt, 16);
-  deriveBackupKeys(pw, bsalt, KDF_ITERS, key, ver, macKey);
+  deriveBackupKeys(pw, bsalt, iters, key, ver, macKey);
   String saltHex = bytesToHex(bsalt, 16);
 
   static String entries[MAX_CREDS];
@@ -702,7 +718,7 @@ String exportBackup(const char* pw) {
   }
   backupMac(macKey, String("3,") + saltHex, entries, credCount, mac);
 
-  String json = "{\"app\":\"PassVault\",\"v\":3,\"iter\":" + String(KDF_ITERS) +
+  String json = "{\"app\":\"PassVault\",\"v\":3,\"iter\":" + String(iters) +
                 ",\"salt\":\"" + saltHex + "\",\"ver\":\"" + bytesToHex(ver, 32) +
                 "\",\"mac\":\"" + bytesToHex(mac, 32) + "\",\"creds\":[";
   for (int i = 0; i < credCount; i++) {

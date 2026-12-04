@@ -1099,6 +1099,20 @@ void drawWebScreen() {
   focusEnd();
 }
 
+void webBusy(const char* message) {
+  if (!message) {
+    drawWebScreen();
+    return;
+  }
+  cancelScreenFade();
+  focusBegin(-1);
+  tft.fillScreen(C_BG);
+  tft.setTextColor(C_ACCENT, C_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.drawString(message, SCR_W / 2, SCR_H / 2, 2);
+  tft.present();
+}
+
 void closeWeb() {
   stopWeb();
   state = ST_SETTINGS;
