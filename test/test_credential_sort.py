@@ -14,6 +14,7 @@ api = (web[web.index('void handleSave() {'):web.index('void handleFavorite() {')
        + web[web.index('void handleSortSave() {'):web.index('void handleGet() {')])
 crud = source[source.index('void saveSingleCred(int idx) {'):source.index('#define BACKUP_ITERS_MIN')]
 count = source[source.index('int storedCount('):source.index('String encryptData(')]
+escape = web[web.index('String jsonEsc('):web.index('const char PAGE_HTML')]
 support = r'''
 #include <cassert>
 #include <cstdint>
@@ -233,13 +234,14 @@ int main() {
   server.args["mode"]="4";handleSortSave();assert(server.status==400);
   prefs=Preferences{};prefs.putInt("cnt",MAX_CREDS+50);loadCredentials();assert(credCount==MAX_CREDS);
   prefs.putInt("cnt",-3);loadCredentials();assert(credCount==0);
+  assert(jsonEsc("a\"b\\c\n\r\t\x01\x1f\x7f") == String("a\\\"b\\\\c\\n\\r\\t\\u0001\\u001f\x7f"));
   std::cout << "PASS: API category validation and legacy clients; backup v1/v2/v3 compatibility, version binding, all categories, favorites, duplicates, passwords with pipes, malformed input; categories, groups, edits, deletion, missing/invalid types, write failures;  sorting, favorites, stable IDs, edits, usage persistence, legacy records, deletion, full vault and write failures\n";
 }
 '''
 with tempfile.TemporaryDirectory(prefix='passvault-sort-test-') as temp:
     cpp = Path(temp) / 'test.cpp'
     binary = Path(temp) / 'test'
-    cpp.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + settings + count + crud + backup + api + checks)
+    cpp.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + settings + count + crud + backup + escape + api + checks)
     compiler = shutil.which('clang++') or shutil.which('g++')
     if not compiler:
         raise SystemExit('A C++17 compiler is required')

@@ -32,7 +32,14 @@ String jsonEsc(const char* s) {
       case '\n': out += "\\n";  break;
       case '\r': out += "\\r";  break;
       case '\t': out += "\\t";  break;
-      default:   out += *s;
+      default:
+        if ((uint8_t)*s < 0x20) {
+          char code[7];
+          snprintf(code, sizeof(code), "\\u%04x", (uint8_t)*s);
+          out += code;
+        } else {
+          out += *s;
+        }
     }
     s++;
   }
