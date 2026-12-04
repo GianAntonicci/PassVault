@@ -23,8 +23,7 @@ void webTouch() {
   server.sendHeader("Cache-Control", "no-store");
 }
 
-String jsonEsc(const char* s) {
-  String out;
+void jsonEscAppend(String& out, const char* s) {
   while (*s) {
     switch (*s) {
       case '"':  out += "\\\""; break;
@@ -43,6 +42,11 @@ String jsonEsc(const char* s) {
     }
     s++;
   }
+}
+
+String jsonEsc(const char* s) {
+  String out;
+  jsonEscAppend(out, s);
   return out;
 }
 
@@ -362,6 +366,7 @@ void handleList() {
   }
   json += "]";
   server.send(200, "application/json", json);
+  wipeString(json);
 }
 
 void handleLanguageGet() {
@@ -404,12 +409,21 @@ void handleGet() {
   if (!server.hasArg("id")) { server.send(400, "application/json", "{\"ok\":false}"); return; }
   int id = server.arg("id").toInt();
   if (id < 0 || id >= credCount) { server.send(404, "application/json", "{\"ok\":false}"); return; }
-  String json = "{\"name\":\"" + jsonEsc(creds[id].name) +
-                "\",\"user\":\"" + jsonEsc(creds[id].user) +
-                "\",\"pass\":\"" + jsonEsc(creds[id].pass) + "\",\"favorite\":" +
-                (creds[id].favorite ? "true" : "false") +
-                ",\"category\":" + String(creds[id].category) + "}";
+  String json;
+  json.reserve(1024);
+  json += "{\"name\":\"";
+  jsonEscAppend(json, creds[id].name);
+  json += "\",\"user\":\"";
+  jsonEscAppend(json, creds[id].user);
+  json += "\",\"pass\":\"";
+  jsonEscAppend(json, creds[id].pass);
+  json += "\",\"favorite\":";
+  json += creds[id].favorite ? "true" : "false";
+  json += ",\"category\":";
+  json += String(creds[id].category);
+  json += "}";
   server.send(200, "application/json", json);
+  wipeString(json);
 }
 
 void handleSave() {
@@ -418,6 +432,7 @@ void handleSave() {
     server.send(400, "application/json", "{\"ok\":false}");
     return;
   }
+  // WebServer keeps its own copies of the raw request and parsed arguments; those buffers cannot be wiped here.
   String name = server.arg("name");
   String user = server.arg("user");
   String pass = server.arg("pass");
@@ -427,6 +442,7 @@ void handleSave() {
                  pass.length() != strlen(pass.c_str())))
     error = FIELD_CONTROL;
   if (error) {
+    wipeString(name); wipeString(user); wipeString(pass);
     server.send(400, "application/json", String("{\"ok\":false,\"err\":\"") + FIELD_ERROR_CODES[error] + "\"}");
     return;
   }
@@ -435,6 +451,7 @@ void handleSave() {
   if (server.hasArg("category")) {
     String value = server.arg("category");
     if (value.length() != 1 || value[0] < '0' || value[0] >= '0' + CATEGORY_COUNT) {
+      wipeString(name); wipeString(user); wipeString(pass);
       server.send(400, "application/json", "{\"ok\":false}");
       return;
     }
@@ -447,6 +464,7 @@ void handleSave() {
     ok = addCredential(name.c_str(), user.c_str(), pass.c_str(), false,
                        category == CATEGORY_COUNT ? uint8_t(CATEGORY_NONE) : category);
   }
+  wipeString(name); wipeString(user); wipeString(pass);
   server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
@@ -481,9 +499,9 @@ void handleDel() {
 void handleExport() {
   webTouch();
   String pw = server.arg("pw");
-  if (pw.length() < 8) { server.send(400, "application/json", "{\"ok\":false}"); return; }
+  if (pw.length() < 8) { wipeString(pw); server.send(400, "application/json", "{\"ok\":false}"); return; }
   String json = exportBackup(pw.c_str());
-  mbedtls_platform_zeroize((void*)pw.c_str(), pw.length());
+  wipeString(pw);
   server.sendHeader("Content-Disposition", "attachment; filename=\"passvault-backup.json\"");
   server.send(200, "application/json", json);
 }
@@ -493,6 +511,7 @@ void handleImport() {
   String pw = server.arg("pw");
   int n = server.arg("n").toInt();
   if (pw.length() < 8 || n < 0 || n > MAX_CREDS) {
+    wipeString(pw);
     server.send(400, "application/json", "{\"ok\":false,\"err\":\"file\"}");
     return;
   }
@@ -503,7 +522,7 @@ void handleImport() {
                        server.arg("ver"), server.arg("mac"), entries, n, &skipped,
                        server.hasArg("v") ? server.arg("v").toInt() : 1);
   for (int i = 0; i < n; i++) entries[i] = "";
-  mbedtls_platform_zeroize((void*)pw.c_str(), pw.length());
+  wipeString(pw);
   if (r < 0) {
     server.send(200, "application/json", r == -1 ? "{\"ok\":false,\"err\":\"pw\"}"
                                                  : "{\"ok\":false,\"err\":\"file\"}");

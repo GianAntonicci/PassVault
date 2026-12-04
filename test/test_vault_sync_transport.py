@@ -10,6 +10,7 @@ support = next(ast.literal_eval(n.value) for n in module.body
 core = (root / 'include/vault_core.h').read_text()
 struct = core[core.index('enum CredentialCategory'):core.index('Preferences prefs;')]
 fields = core[core.index('enum CredentialFieldError'):core.index('bool setCredentialCategory')]
+fields += core[core.index('constexpr size_t CRED_PLAIN_MAX'):core.index('void wipeString(')]
 data = (root / 'include/vault_sync_data.h').read_text().replace('#include "vault_core.h"', '')
 transport = '\n'.join(line for line in (root / 'include/vault_sync.h').read_text().splitlines()
                       if not line.startswith('#include'))

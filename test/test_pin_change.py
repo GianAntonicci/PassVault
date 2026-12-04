@@ -8,6 +8,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "include/vault_core.h").read_text()
 transaction = source[source.index("bool finishPinChange() {"):source.index("void loadLanguagePreference() {")]
 wipe = source[source.index("void storageWipe() {"):source.index("void setupPin(")]
+wipe_string = source[source.index("void wipeString("):source.index("bool splitCredential(")]
 support = r'''
 #include <cassert>
 #include <cstdint>
@@ -171,7 +172,7 @@ int main() {
 with tempfile.TemporaryDirectory(prefix="passvault-pin-test-") as temp:
     cpp = Path(temp) / "test.cpp"
     binary = Path(temp) / "test"
-    cpp.write_text(support + transaction + wipe + checks)
+    cpp.write_text(support + wipe_string + transaction + wipe + checks)
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:
         raise SystemExit("A C++17 compiler (clang++ or g++) is required")

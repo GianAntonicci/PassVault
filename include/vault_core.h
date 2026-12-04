@@ -144,6 +144,26 @@ int storedCount(Preferences& store) {
   return count < 0 ? 0 : MAX_CREDS;
 }
 
+constexpr size_t CRED_PLAIN_MAX = sizeof(Credential::name) + sizeof(Credential::user) + sizeof(Credential::pass);
+
+void wipeString(String& value) {
+  if (value.length()) mbedtls_platform_zeroize((void*)value.c_str(), value.length());
+  value.clear();
+}
+
+bool splitCredential(const char* plain, Credential& out) {
+  const char* p1 = strchr(plain, '|');
+  const char* p2 = p1 ? strchr(p1 + 1, '|') : nullptr;
+  if (!p1 || !p2) return false;
+  size_t nameLen = min((size_t)(p1 - plain), sizeof(out.name) - 1);
+  size_t userLen = min((size_t)(p2 - p1 - 1), sizeof(out.user) - 1);
+  size_t passLen = min(strlen(p2 + 1), sizeof(out.pass) - 1);
+  memcpy(out.name, plain, nameLen); out.name[nameLen] = 0;
+  memcpy(out.user, p1 + 1, userLen); out.user[userLen] = 0;
+  memcpy(out.pass, p2 + 1, passLen); out.pass[passLen] = 0;
+  return true;
+}
+
 String encryptData(const char* plain, const uint8_t* key = aesKey) {
   size_t pLen = strlen(plain);
   uint8_t pad = 16 - (pLen % 16);
@@ -334,7 +354,7 @@ PinChangeResult changePin(const char* pin) {
       ok = encrypted.length() >= 64 && encrypted.length() % 32 == 0 &&
            next.putString(name, encrypted) == encrypted.length();
     }
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    wipeString(plain);
   }
   if (ok) ok = next.putInt("cnt", credCount) == sizeof(int32_t);
   if (ok) ok = next.putUChar("plen", length) == sizeof(uint8_t);
@@ -423,11 +443,12 @@ void migrateV1(const char* pin) {
   secureRandom(salt, 16);
   deriveKeyV2(pin, verifier);
   for (int i = 0; i < credCount; i++) {
-    String plain = String(creds[i].name) + "|" + creds[i].user + "|" + creds[i].pass;
+    char plain[CRED_PLAIN_MAX];
+    snprintf(plain, sizeof(plain), "%s|%s|%s", creds[i].name, creds[i].user, creds[i].pass);
     char mk[5];
     sprintf(mk, "m%d", i);
-    prefs.putString(mk, encryptData(plain.c_str()));
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    prefs.putString(mk, encryptData(plain));
+    mbedtls_platform_zeroize(plain, sizeof(plain));
   }
   prefs.putUChar("plen", strlen(pin));
   prefs.putUChar("ver", VAULT_FORMAT);
@@ -464,11 +485,10 @@ bool verifyPin(const char* pin) {
 }
 
 void saveSingleCred(int idx) {
-  String plain = String(creds[idx].name) + "|" +
-                 String(creds[idx].user) + "|" +
-                 String(creds[idx].pass);
-  String enc = encryptData(plain.c_str());
-  mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+  char plain[CRED_PLAIN_MAX];
+  snprintf(plain, sizeof(plain), "%s|%s|%s", creds[idx].name, creds[idx].user, creds[idx].pass);
+  String enc = encryptData(plain);
+  mbedtls_platform_zeroize(plain, sizeof(plain));
   char key[4];
   sprintf(key, "c%d", idx);
   prefs.putString(key, enc);
@@ -495,16 +515,8 @@ void loadCredentials() {
     String enc = prefs.getString(key, "");
     if (enc.length() == 0) continue;
     String plain = decryptData(enc);
-    int p1 = plain.indexOf('|');
-    int p2 = plain.indexOf('|', p1 + 1);
-    if (p1 < 0 || p2 < 0) continue;
-    strncpy(creds[i].name, plain.substring(0, p1).c_str(), 32);
-    creds[i].name[32] = 0;
-    strncpy(creds[i].user, plain.substring(p1+1, p2).c_str(), 64);
-    creds[i].user[64] = 0;
-    strncpy(creds[i].pass, plain.substring(p2+1).c_str(), 64);
-    creds[i].pass[64] = 0;
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    splitCredential(plain.c_str(), creds[i]);
+    wipeString(plain);
   }
 }
 
@@ -674,10 +686,11 @@ String exportBackup(const char* pw) {
 
   static String entries[MAX_CREDS];
   for (int i = 0; i < credCount; i++) {
-    String plain = String(creds[i].category) + "|" + (creds[i].favorite ? "1|" : "0|") + creds[i].name +
-                   "|" + creds[i].user + "|" + creds[i].pass;
-    entries[i] = encryptData(plain.c_str(), key);
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    char plain[CRED_PLAIN_MAX + 4];
+    snprintf(plain, sizeof(plain), "%u|%c|%s|%s|%s", (unsigned)creds[i].category,
+             creds[i].favorite ? '1' : '0', creds[i].name, creds[i].user, creds[i].pass);
+    entries[i] = encryptData(plain, key);
+    mbedtls_platform_zeroize(plain, sizeof(plain));
   }
   backupMac(macKey, String("3,") + saltHex, entries, credCount, mac);
 
@@ -711,47 +724,30 @@ int importBackup(const char* pw, int iters, const String& saltHex, const String&
 
   for (int i = 0; i < n; i++) {
     String plain = decryptData(entries[i], key);
+    const char* body = plain.c_str();
     bool favorite = false;
     uint8_t category = CATEGORY_NONE;
+    bool valid = true;
     if (version == 3) {
-      if (plain.length() < 2 || plain[0] < '0' || plain[0] >= '0' + CATEGORY_COUNT || plain[1] != '|') {
-        mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-        (*skipped)++;
-        continue;
-      }
-      category = plain[0] - '0';
-      String payload = plain.substring(2);
-      mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-      plain = payload;
-      mbedtls_platform_zeroize((void*)payload.c_str(), payload.length());
+      valid = body[0] >= '0' && body[0] < '0' + CATEGORY_COUNT && body[1] == '|';
+      if (valid) { category = body[0] - '0'; body += 2; }
     }
-    if (version >= 2) {
-      if (!plain.startsWith("0|") && !plain.startsWith("1|")) {
-        mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-        (*skipped)++;
-        continue;
-      }
-      favorite = plain[0] == '1';
-      String payload = plain.substring(2);
-      mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-      plain = payload;
-      mbedtls_platform_zeroize((void*)payload.c_str(), payload.length());
+    if (valid && version >= 2) {
+      valid = (body[0] == '0' || body[0] == '1') && body[1] == '|';
+      if (valid) { favorite = body[0] == '1'; body += 2; }
     }
-    int p1 = plain.indexOf('|');
-    int p2 = plain.indexOf('|', p1 + 1);
-    if (p1 > 0 && p2 > p1) {
-      String name = plain.substring(0, p1), user = plain.substring(p1 + 1, p2);
-      String pass = plain.substring(p2 + 1);
+    Credential parsed = {};
+    if (valid && splitCredential(body, parsed) && parsed.name[0]) {
       bool dup = false;
       for (int j = 0; j < credCount && !dup; j++)
-        dup = name == creds[j].name && user == creds[j].user;
-      if (dup || !addCredential(name.c_str(), user.c_str(), pass.c_str(), favorite, category)) (*skipped)++;
+        dup = strcmp(parsed.name, creds[j].name) == 0 && strcmp(parsed.user, creds[j].user) == 0;
+      if (dup || !addCredential(parsed.name, parsed.user, parsed.pass, favorite, category)) (*skipped)++;
       else result++;
-      mbedtls_platform_zeroize((void*)pass.c_str(), pass.length());
     } else {
       (*skipped)++;
     }
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    mbedtls_platform_zeroize(&parsed, sizeof(parsed));
+    wipeString(plain);
   }
 done:
   mbedtls_platform_zeroize(key, 32);

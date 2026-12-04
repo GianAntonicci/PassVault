@@ -14,7 +14,7 @@ api = (web[web.index('void handleSave() {'):web.index('void handleFavorite() {')
        + web[web.index('void handleSortSave() {'):web.index('void handleGet() {')])
 crud = source[source.index('void saveSingleCred(int idx) {'):source.index('#define BACKUP_ITERS_MIN')]
 count = source[source.index('int storedCount('):source.index('String encryptData(')]
-escape = web[web.index('String jsonEsc('):web.index('const char PAGE_HTML')]
+escape = web[web.index('void jsonEscAppend('):web.index('const char PAGE_HTML')]
 support = r'''
 #include <cassert>
 #include <cstdint>
@@ -26,6 +26,8 @@ support = r'''
 #include <iostream>
 #include <vector>
 #include <cctype>
+#include <algorithm>
+using std::min;
 struct String : std::string {
   using std::string::string;
   String(std::string s) : std::string(s) {}

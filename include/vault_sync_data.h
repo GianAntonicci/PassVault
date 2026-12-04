@@ -44,9 +44,10 @@ bool syncSameAccount(const uint8_t* a, const uint8_t* b) {
 bool syncAppend(const uint8_t* p) {
   int idx = credCount;
   if (idx >= MAX_CREDS || credentialError((const char*)p, (const char*)p + 33, (const char*)p + 98)) return false;
-  String plain = String((const char*)p) + "|" + (const char*)(p + 33) + "|" + (const char*)(p + 98);
-  String enc = encryptData(plain.c_str());
-  mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+  char plain[CRED_PLAIN_MAX];
+  snprintf(plain, sizeof(plain), "%s|%s|%s", (const char*)p, (const char*)(p + 33), (const char*)(p + 98));
+  String enc = encryptData(plain);
+  mbedtls_platform_zeroize(plain, sizeof(plain));
   if (!enc.length()) return false;
   char key[8];
   snprintf(key, sizeof(key), "c%d", idx);

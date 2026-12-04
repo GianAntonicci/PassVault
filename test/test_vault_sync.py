@@ -13,6 +13,7 @@ support = support.replace('text[k]=s;return s.size();', 'if(fail || writes++ == 
 core = (root / 'include/vault_core.h').read_text()
 struct = core[core.index('enum CredentialCategory'):core.index('Preferences prefs;')]
 fields = core[core.index('enum CredentialFieldError'):core.index('bool setCredentialCategory')]
+fields += core[core.index('constexpr size_t CRED_PLAIN_MAX'):core.index('void wipeString(')]
 production = (root / 'include/vault_sync_data.h').read_text().replace('#include "vault_core.h"', '')
 checks = r'''
 uint8_t data[SYNC_DATA_SIZE];
