@@ -2,6 +2,7 @@
 #define VAULT_CORE_H
 
 #include <Preferences.h>
+#include <nvs_flash.h>
 #include <mbedtls/aes.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/pkcs5.h>
@@ -417,13 +418,20 @@ void storageResetFails() {
   if (storageFails()) prefs.putUChar("fails", 0);
 }
 
-void storageWipe() {
-  prefs.clear();
-  Preferences next;
-  if (next.begin("pvnext", false)) { next.clear(); next.end(); }
+bool storageWipe() {
   mbedtls_platform_zeroize(aesKey, sizeof(aesKey));
   mbedtls_platform_zeroize(creds, sizeof(creds));
   credCount = 0;
+  storageReady = false;
+  prefs.end();
+  esp_err_t erased = nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME);
+  esp_err_t initialized = nvs_flash_init();
+  if (erased == ESP_OK && initialized == ESP_OK) return true;
+  log_e("NVS erase failed: %d/%d", erased, initialized);
+  if (prefs.begin("pv", false)) prefs.clear();
+  Preferences next;
+  if (next.begin("pvnext", false)) { next.clear(); next.end(); }
+  return false;
 }
 
 void setupPin(const char* pin) {

@@ -7,7 +7,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "include/vault_core.h").read_text()
 transaction = source[source.index("bool finishPinChange() {"):source.index("void loadLanguagePreference() {")]
-wipe = source[source.index("void storageWipe() {"):source.index("void setupPin(")]
+wipe = source[source.index("bool storageWipe() {"):source.index("void setupPin(")]
 wipe_string = source[source.index("void wipeString("):source.index("bool splitCredential(")]
 support = r'''
 #include <cassert>
@@ -64,6 +64,16 @@ struct Preferences {
   size_t putString(const char* k, const String& s) { return putBytes(k, s.data(), s.size()); }
 };
 Preferences prefs;
+using esp_err_t = int;
+constexpr esp_err_t ESP_OK = 0;
+constexpr const char* NVS_DEFAULT_PART_NAME = "nvs";
+bool storageReady = true, eraseFails = false;
+esp_err_t nvs_flash_erase_partition(const char* name) {
+  assert(std::string(name) == "nvs");
+  if (eraseFails) return 1;
+  disk.clear(); return ESP_OK;
+}
+esp_err_t nvs_flash_init() { return ESP_OK; }
 constexpr int MAX_CREDS = 30, PIN_LEN_MIN = 4, PIN_LEN = 6, PIN_LEN_MAX = 8, VAULT_FORMAT = 2;
 #define log_e(...) ((void)0)
 int credCount = 0;
@@ -163,8 +173,10 @@ int main() {
   seed(2, 6); fail = 8;
   changePin("654321"); fail = -1;
   assert(!disk["pvnext"].empty());
-  storageWipe();
-  assert(disk["pv"].empty() && disk["pvnext"].empty() && credCount == 0);
+  prefs.putUChar("fails", 9); disk["other"]["kept"] = Bytes{1};
+  assert(storageWipe() && disk.empty() && credCount == 0 && !storageReady);
+  seed(2, 6); changePin("654321"); eraseFails = true;
+  assert(!storageWipe() && disk["pv"].empty() && disk["pvnext"].empty());
   std::cout << "PASS: " << scenarios << " power-cut/write-failure scenarios; invalid PIN and corrupt staging/records\n";
 }
 '''
