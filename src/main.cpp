@@ -1184,6 +1184,7 @@ void lockDevice() {
 }
 
 void setup() {
+  Serial.enableReboot(false);
   DisplayFrame frame;
 #if PIN_POWER_ON >= 0
   pinMode(PIN_POWER_ON, OUTPUT);
