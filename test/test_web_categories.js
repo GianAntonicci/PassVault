@@ -53,10 +53,11 @@ const context = vm.createContext({
   },
   setTimeout() {},
   fetch: async (url, options) => {
+    assert.equal(options.headers['X-PV-Token'], '@@PV_TOKEN@@');
     requests.push({url, options});
     let data;
     if (url === '/api/language') {
-      if (options) {
+      if (options.method === 'POST') {
         if (languageFail) return {ok: false};
         language = Number(new URLSearchParams(options.body).get('language'));
       }
@@ -103,7 +104,19 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   saveOk = false;context.saveCred();await settle();
   assert.equal(element('form-area').style.display, 'block');
   assert.equal(element('f-name').value, 'New');
+  for (const [name, user, pass, key] of [['a|b', 'u', 'p', 'invalid_pipe'], ['n', 'u|x', 'p', 'invalid_pipe'],
+      ['n', 'u', 'tab\tpass', 'invalid_control'], ['x'.repeat(33), 'u', 'p', 'invalid_length'],
+      ['ç'.repeat(17), 'u', 'p', 'invalid_length'], ['n', '', 'p', 'fill_all']]) {
+    const before = requests.length;
+    element('f-name').value = name;element('f-user').value = user;element('f-pass').value = pass;
+    context.saveCred();await settle();
+    assert.equal(requests.length, before);
+    assert.equal(element('msg').textContent, catalog.strings[key][0]);
+  }
 
+  element('b-pw').value = 'short-pw-11';
+  context.doExport();await settle();
+  assert.equal(element('msg').textContent, catalog.strings.backup_short[0]);
   element('b-pw').value = 'backup-password';
   for (const version of [1, 2, 3]) {
     const input = {value: 'backup.json', files: [{text: async () => JSON.stringify({

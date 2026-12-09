@@ -985,24 +985,24 @@
       "Заполните все поля"
     ],
     "backup_hint": [
-      "Senha do backup (mín. 8)",
-      "Backup password (min. 8)",
-      "Contraseña de copia (mín. 8)",
-      "备份密码（至少8位）",
-      "Password backup (min. 8)",
-      "バックアップパスワード（8文字以上）",
-      "Backup-Passwort (min. 8)",
-      "Пароль копии (мин. 8)"
+      "Senha do backup (mín. 12)",
+      "Backup password (min. 12)",
+      "Contraseña de copia (mín. 12)",
+      "备份密码（至少12位）",
+      "Password backup (min. 12)",
+      "バックアップパスワード（12文字以上）",
+      "Backup-Passwort (min. 12)",
+      "Пароль копии (мин. 12)"
     ],
     "backup_short": [
-      "Senha do backup: mínimo 8 caracteres",
-      "Backup password: at least 8 characters",
-      "Contraseña de copia: mínimo 8 caracteres",
-      "备份密码至少需要8个字符",
-      "Password backup: minimo 8 caratteri",
-      "バックアップパスワードは8文字以上",
-      "Backup-Passwort: mindestens 8 Zeichen",
-      "Пароль копии: минимум 8 символов"
+      "Senha do backup: mínimo 12 caracteres",
+      "Backup password: at least 12 characters",
+      "Contraseña de copia: mínimo 12 caracteres",
+      "备份密码至少需要12个字符",
+      "Password backup: minimo 12 caratteri",
+      "バックアップパスワードは12文字以上",
+      "Backup-Passwort: mindestens 12 Zeichen",
+      "Пароль копии: минимум 12 символов"
     ],
     "export": [
       "Exportar",
@@ -1553,6 +1553,66 @@
       "未確認: 端末を確認",
       "Unbestätigt: Gerät prüfen",
       "Нет подтверждения: проверьте"
+    ],
+    "invalid_length": [
+      "Nome até 32, usuário e senha até 64 caracteres",
+      "Name up to 32, user and password up to 64 characters",
+      "Nombre hasta 32, usuario y contraseña hasta 64 caracteres",
+      "名称最长32个字符，用户/密码最长64个字符",
+      "Nome fino a 32, utente e password fino a 64 caratteri",
+      "名前は32文字、ユーザーとパスワードは64文字まで",
+      "Name bis 32, Benutzer und Passwort bis 64 Zeichen",
+      "Имя до 32, пользователь и пароль до 64 символов"
+    ],
+    "invalid_pipe": [
+      "Nome e usuário não podem conter |",
+      "Name and user cannot contain |",
+      "Nombre y usuario no pueden contener |",
+      "名称/用户中不要使用 |",
+      "Nome e utente non possono contenere |",
+      "名前とユーザーに | は使えません",
+      "Name und Benutzer dürfen kein | enthalten",
+      "Имя и пользователь не могут содержать |"
+    ],
+    "invalid_control": [
+      "Caracteres de controle não são permitidos",
+      "Control characters are not allowed",
+      "No se permiten caracteres de control",
+      "输入中有无效字符",
+      "Caratteri di controllo non consentiti",
+      "無効な文字があります",
+      "Steuerzeichen sind nicht erlaubt",
+      "Управляющие символы запрещены"
+    ],
+    "backup_generating": [
+      "Gerando backup...",
+      "Generating backup...",
+      "Generando copia...",
+      "正在生成备份...",
+      "Generazione backup...",
+      "バックアップを生成中...",
+      "Backup wird erzeugt...",
+      "Создание копии..."
+    ],
+    "sync_version": [
+      "Versão de sync incompatível",
+      "Incompatible sync version",
+      "Versión de sync incompatible",
+      "同步不匹配",
+      "Versione sync incompatibile",
+      "同期バージョン不一致",
+      "Sync-Version inkompatibel",
+      "Несовместимая версия"
+    ],
+    "sync_update_both": [
+      "Atualize os dois dispositivos",
+      "Update both devices",
+      "Actualiza ambos dispositivos",
+      "请更新所有设备",
+      "Aggiorna entrambi i dispositivi",
+      "すべての端末を更新してください",
+      "Beide Geräte aktualisieren",
+      "Обновите оба устройства"
     ]
   }
 }

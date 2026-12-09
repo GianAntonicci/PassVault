@@ -19,12 +19,12 @@ It is a PlatformIO project with one firmware and a build environment for each su
 - **Auto-typing:** each credential offers *All* (user + TAB + password), *Login* (user only), *Password* (password only) or **Entrar** (user + TAB + password + ENTER, submitting the form).
 - **Wi-Fi management:** an on-demand Wi-Fi access point with a single-page web app to list, add, edit and delete credentials. Each time it is turned on it gets a **new random password**, accepts only one client, and shuts down after 5 minutes without use.
 - **Search by name:** filter the menu list with an on-screen A–Z/0–9 keyboard. Matching ignores case and finds the text anywhere in the name.
-- **Device sync:** copy new accounts directly between two unlocked PassVaults over a temporary WPA2 access point, with a 12-digit pairing code, AES-256-GCM encryption and confirmation on both devices. Existing accounts remain unchanged. See [Device-to-device sync](#device-to-device-sync).
+- **Device sync:** copy new accounts directly between two unlocked PassVaults over a temporary WPA2/WPA3 access point, with a 12-digit pairing code authenticated by EC J-PAKE, AES-256-GCM encryption and confirmation on both devices. Existing accounts remain unchanged. See [Device-to-device sync](#device-to-device-sync).
 - **Password generator:** the web UI creates random passwords with a chosen length and character types.
 - **Favorites:** mark frequently used credentials with **Favoritar** on the device or web detail screen. Favorites appear first (within each category when grouped by type), including in search results, and survive locking and rebooting. Use **Desmarcar** to remove the mark.
 - **Credential sorting:** select **Config. → Ordenar** on the device or **Ordenar por** in the web UI. Choose **Alfabética** (default, ignores letter case), **Mais recente** (newest registrations first; edits keep their original position) or **Mais usada** (highest keyboard-send count first, with alphabetical ties). Favorites stay first in these modes, including search results. **Por tipo** groups credentials by category, with favorites first within each group and **Sem tipo** last. The same preference applies to the device and web list and survives restarts. Each completed *All/Login/Password/Entrar* send while the keyboard remains connected counts once; viewing a credential does not count. Existing credentials start with zero uses. Usage counters remain on the device and are reset for imported credentials; backups do not include the sorting preference or usage history.
 - **Credential types:** choose **Redes Sociais** (purple), **Email** (cyan), **Banco** (green), **Trabalho** (yellow), or **Sem tipo** (gray) when adding or editing a credential in the web UI. Colored markers and text labels identify types on the device and web list. Select **Por tipo** under **Config. → Ordenar** or web **Ordenar por** to group them. The preference and categories survive restarts and PIN changes. Existing credentials default to **Sem tipo**. Category metadata is stored in NVS alongside favorites and usage counts; in backups it is encrypted.
-- **Encrypted backup:** export all credentials to a JSON file protected by a backup password, and import them again on the same or another device.
+- **Encrypted backup:** export all credentials to a JSON file protected by a backup password (at least 12 characters), and import them again on the same or another device.
 - **Up to 30 credentials:** name ≤ 32 chars, user ≤ 64, password ≤ 64.
 - **Native USB boards:** T-Display S3 / S3 Touch, T-Display S3 AMOLED Touch (1.91″), and compact Waveshare ESP32-S3 touch profiles (1.47″, 1.54″, 1.64″, 1.69″ and 1.83″). Every profile uses USB HID without an external keyboard module; all newly added profiles still require hardware validation.
 
@@ -132,7 +132,7 @@ Before such changes, **export a backup** from the web UI (see [Backup](#backup-e
 
 There are two ways to erase everything (PIN and all credentials):
 
-- **On the device:** enter a wrong PIN `WIPE_AFTER` times (10 by default).
+- **On the device:** enter a wrong PIN `WIPE_AFTER` times (10 by default). The whole default NVS partition is erased with `nvs_flash_erase_partition()` (not just marked deleted), then the device restarts. Saved Wi-Fi/PHY calibration data in that partition is regenerated automatically.
 - **From the computer:** erase the whole flash, then flash the firmware again.
 
   ```bash
@@ -227,21 +227,21 @@ Lower-case letters are always used, and the password contains at least one chara
 
 | Field | Limit |
 |---|---|
-| Name | 32 characters |
-| Username | 64 characters |
-| Password | 64 characters |
+| Name | 32 bytes (UTF-8), required, no `\|` |
+| Username | 64 bytes (UTF-8), required, no `\|` |
+| Password | 64 bytes (UTF-8), required, `\|` allowed |
 | Credentials | 30 in total |
 
-When the vault is full, new credentials are not saved.
+Control characters (below 0x20, and DEL) are rejected in every field. `|` is the internal field separator; the password is stored as the last field, so it may contain `|`. The web UI checks these rules before sending, and the device enforces them again for web saves, backup imports and sync (`/api/save` returns `{"ok":false,"err":"empty|length|pipe|control"}`). Accented characters count as two or more bytes. When the vault is full, new credentials are not saved.
 
 ### Device-to-device sync
 
-Both devices must run firmware with sync support and have their own PIN configured. Unlock both, then:
+Both devices must run firmware with the same sync protocol version (currently **v2**) and have their own PIN configured. Unlock both, then:
 
 1. On the source, open **Config. → Sincronizar → Enviar**. Leave its temporary network name (`PassVault-Sync-XXXXXX`) and 12-digit code on screen.
 2. On the destination, open **Config. → Sincronizar → Receber**. Choose the matching source network; use **Proximo** if several appear, then **Usar este aparelho**. Up to six matching networks are listed; start a new session to scan again.
 3. Enter the source's code and press **Receber**. The code is separate from either device's PIN; different PINs work.
-4. On the source, press **Confirmar envio** when the destination connects.
+4. On the source, press **Confirmar envio** when the destination connects. The button only appears after both devices have proved they used the same code.
 5. Check the result. Both devices report how many accounts were added or skipped; the source only reports success after an authenticated receipt from the destination. **Nova sessao** starts another attempt.
 
 No phone, router, Internet connection or external Wi-Fi network is required. This uses the ESP32 SoftAP/station modes, rather than Wi-Fi Direct. Sync-specific prompts currently use Portuguese. Touch and physical-button focus controls are supported.
@@ -250,13 +250,15 @@ Each session copies **new accounts in one direction**. A matching name and usern
 
 The complete incoming data is authenticated and validated before storage. If new accounts would exceed the 30-account limit, nothing is added. On an NVS write failure or power loss, previously completed additions remain; retrying skips them and safely resumes the remaining accounts. Check the reported counts when a failure occurs. A missing receipt may mean data was already saved on the destination; check that screen or retry.
 
-The temporary AP allows one station and uses a freshly generated 12-digit WPA2 password (about 40 bits of entropy). Independently, PBKDF2-HMAC-SHA256 derives a transfer key with a fresh 16-byte salt and 20,000 iterations. AES-256-GCM authenticates the payload, protocol version and a fresh receiver challenge; the delivery receipt is also authenticated and bound to that session and packet. Share the code only with the intended destination. Anyone who learns it during pairing can impersonate a peer; the code is not long-term device identity authentication, and a captured session permits offline code guessing.
+The temporary AP allows one station and uses the freshly generated 12-digit code (about 40 bits of entropy) as its passphrase, with WPA2/WPA3 (SAE) transition mode when the Wi-Fi stack accepts it and WPA2 otherwise. The transfer key does **not** come from the code directly: the devices run **EC J-PAKE** (P-256, mbedTLS) with the code as the shared secret, expand the result with **HKDF-SHA256** salted with a fresh 16-byte receiver challenge into separate encryption, receipt and confirmation keys, and exchange mutual key-confirmation tags before the source offers **Confirmar envio**. A passive observer, including one that later cracks a captured WPA2 handshake, learns nothing about the transfer key. An active attacker gets a single code guess per session: any J-PAKE or confirmation failure ends the session, and the next session uses a new code. AES-256-GCM authenticates the payload, protocol version and challenge; the delivery receipt is authenticated and bound to that session and packet. Share the code only with the intended destination; it is not long-term device identity authentication.
 
-The session ends after two minutes at most. Connections and incomplete handshakes have shorter timeouts. Canceling, locking, completing or failing a transfer shuts down Wi-Fi and clears the temporary code, transfer buffers and challenge. While pairing is active, the two-minute session limit applies; choice and result screens use the configured auto-lock interval. Web management is unavailable during sync. These paths are build-tested and host-tested with simulated Wi-Fi/storage; actual radio interoperability and power-loss behavior still require testing on two physical boards.
+**Protocol v2 is not compatible with v1.** A device on the new firmware that meets a v1 peer shows **Versão de sync incompatível / Atualize os dois dispositivos** and ends the session. A v1 receiver will not list a v2 source whose AP uses WPA2/WPA3 transition mode, and a v1 device cannot show the new message. Update both devices before syncing.
+
+The session ends after two minutes at most. Connections and incomplete handshakes have shorter timeouts. Canceling, locking, completing or failing a transfer shuts down Wi-Fi and clears the temporary code, J-PAKE state, derived keys, transfer buffers and challenge. While pairing is active, the two-minute session limit applies; choice and result screens use the configured auto-lock interval. Web management is unavailable during sync. These paths are build-tested and host-tested with simulated Wi-Fi/storage and a simulated J-PAKE; real J-PAKE interoperability, WPA3 transition mode, radio behavior and power loss still require testing on two physical boards.
 
 ### Backup (export & import)
 
-At the bottom of the web UI, type a **backup password** (at least 8 characters) in *Senha do backup*, then:
+At the bottom of the web UI, type a **backup password** in *Senha do backup* (at least 12 characters to export; backups created by older firmware with 8–11 character passwords can still be imported), then:
 
 - **Exportar** downloads `passvault-backup-YYYY-MM-DD.json` with all credentials.
 - **Importar** asks for a backup file and decrypts it with the password in the field.
@@ -266,10 +268,10 @@ Imported credentials are **added** to the vault. A credential with the same name
 The backup password is separate from the PIN, so a backup can be restored after changing the PIN, after a vault wipe, or on another board. The encryption runs on the device, because browsers block Web Crypto on plain-HTTP pages. The file format is:
 
 ```json
-{"app":"PassVault","v":3,"iter":20000,"salt":"<hex>","ver":"<hex>","mac":"<hex>","creds":["<hex>", "..."]}
+{"app":"PassVault","v":3,"iter":200000,"salt":"<hex>","ver":"<hex>","mac":"<hex>","creds":["<hex>", "..."]}
 ```
 
-- The backup key is derived with **PBKDF2-HMAC-SHA256** (`iter` rounds) from the backup password and a new random 16-byte `salt` on each export.
+- The backup key is derived with **PBKDF2-HMAC-SHA256** (`iter` rounds) from the backup password and a new random 16-byte `salt` on each export. Before each export the device times a short PBKDF2 run and picks the iteration count that takes about 4 s (`BACKUP_TARGET_MS`), rounded to 1,000 and clamped between `KDF_ITERS` (20,000) and `BACKUP_ITERS_MAX` (200,000); the measured value is logged at info level. The screen shows "Gerando backup..." meanwhile, and importing such a file takes about as long. Import accepts any `iter` from `BACKUP_ITERS_MIN` (1,000) to `BACKUP_ITERS_MAX`, so older 20,000-iteration backups still work.
 - Each v3 `creds` entry is `category|favorite|name|user|pass` (`category`: `0` Sem tipo, `1` Redes Sociais, `2` Email, `3` Banco, `4` Trabalho; `favorite`: `0` or `1`), encrypted with **AES-256-CBC** and a random IV (IV + ciphertext, hex).
 - Types and favorites are preserved in v3 backups. Legacy v1 (`name|user|pass`) and v2 (`favorite|name|user|pass`) backups remain importable and default to **Sem tipo**; v1 credentials also start without favorites. Firmware supporting v3 is required to restore new backups.
 - `ver` checks the password, and `mac` (**HMAC-SHA256** over `3,`, the salt and all entries in v3; `2,` plus salt and entries in v2; salt and entries in v1) detects a damaged or modified file.
@@ -363,7 +365,9 @@ Run `python3 test/test_touch_gesture.py` to exercise tap/hold behavior, release 
 
 Run `python3 test/test_credential_typing.py` to check the keyboard sequences, disconnected-host behavior, usage counting and button bounds for all supported display layouts.
 
-Run `python3 test/test_vault_sync.py`, `python3 test/test_vault_sync_transport.py` and `python3 test/test_vault_sync_ui.py` to verify sync input validation, duplicate/conflict preservation, capacity checks, storage failures and retries, fragmented packets, explicit confirmation, authentication-failure handling, session cleanup and controls on every panel size. Wi-Fi, NVS and cryptography are mocked in host tests; these do not validate real radio links or the cryptographic primitives.
+Run `python3 test/test_vault_sync.py`, `python3 test/test_vault_sync_transport.py` and `python3 test/test_vault_sync_ui.py` to verify sync input validation, duplicate/conflict preservation, capacity checks, storage failures and retries, fragmented packets, J-PAKE framing and mutual key confirmation, single-attempt aborts, version mismatch, explicit confirmation, authentication-failure handling, session cleanup and controls on every panel size. Wi-Fi, NVS and cryptography are mocked in host tests; these do not validate real radio links or the cryptographic primitives.
+
+Run `python3 test/test_web_guard.py` to check the web Host allow-list, session token and security headers.
 
 Run `python3 test/test_credential_sort.py` to check sorting, favorites, usage persistence, legacy records, deletion, stable IDs, types, grouping, write failures and backup v1/v2/v3 compatibility with simulated storage and mocked crypto.
 
@@ -389,7 +393,9 @@ verifier    = SHA-256(master || "ver")      ← stored in NVS; the PIN never is
 - **Salt:** 16 random bytes created when the PIN is set.
 - **PIN check:** the verifier is compared in constant time.
 - **Credential storage:** each credential is encrypted with AES-256-CBC and a random IV, then stored as hex in the NVS namespace `pv`. When decrypting, the PKCS#7 padding is fully validated.
-- **Memory wipe:** the key, PIN buffers and decrypted plaintext are cleared with `mbedtls_platform_zeroize` after use and when the device locks.
+- **Memory wipe:** the key, PIN buffers and decrypted plaintext are cleared with `mbedtls_platform_zeroize` after use and when the device locks. Plaintext records are built in stack buffers, and the `String` objects that must hold secrets (decrypt results, web arguments, JSON bodies with passwords) are overwritten with `wipeString()` before release. This is best effort: the `WebServer` library keeps its own copies of request data that the firmware cannot wipe.
+- **Randomness:** salts, IVs, the AP password, the web session token, the sync code/SSID/challenge and J-PAKE use `secureRandom()`. With the radio off it enables the bootloader entropy source around `esp_fill_random()`, because `esp_random()` is only a true RNG while the RF subsystem runs.
+- **Stored values:** values read back from NVS are range-checked (credential count, PIN length, salt/verifier sizes, ciphertext lengths); out-of-range values are logged and treated as corrupted instead of overflowing buffers.
 
 **Wrong-PIN limit**
 
@@ -400,6 +406,7 @@ verifier    = SHA-256(master || "ver")      ← stored in NVS; the PIN never is
 | 6, 7, 8, 9 | lockout of 60 s, 120 s, 240 s, 480 s (capped by `LOCKOUT_MAX_MS`) |
 | 10 | **vault erased**, device restarts on "Criar PIN" |
 
+- **Timers:** the lockout, auto-lock and Wi-Fi idle timers compare elapsed time (`millis() - start`), so they keep working across the 49.7-day `millis()` rollover.
 - **Survives reboots:** the counter lives in NVS. It is incremented *before* the PIN is checked, so cutting power during the check does not help. If you reboot while locked out, the wait starts again.
 - **Countdown:** the lockout screen counts down and shows how many errors remain before the vault is erased.
 - **Configuration:** the limits are set with `LOCKOUT_AFTER`, `LOCKOUT_MS`, `LOCKOUT_MAX_MS` and `WIPE_AFTER` in `config.h`. Set `WIPE_AFTER 0` to never erase.
@@ -411,6 +418,9 @@ verifier    = SHA-256(master || "ver")      ← stored in NVS; the PIN never is
 - **Client limit:** only 1 client can connect at a time.
 - **Idle shutdown:** after `WEB_IDLE_MS` (5 min) with no touches and no web requests, the AP turns off and the device locks.
 - **No caching:** responses carry `Cache-Control: no-store`.
+- **Host check:** every request whose `Host` header is not exactly the AP IP (`WiFi.softAPIP()`, optionally with `:80`) gets `403`, which blocks DNS rebinding.
+- **Session token:** each time the AP starts, a random 128-bit token is generated and injected into the page served at `/`. Every `/api/*` route requires it in the `X-PV-Token` header (compared in constant time). The custom header forces a CORS preflight that the device never answers, which blocks cross-site requests (CSRF).
+- **Browser hardening:** responses also send `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` (`default-src 'self'`; inline scripts and styles allowed for the single-page app; `frame-ancestors 'none'`).
 
 **Upgrading from the old format (v1)**
 
@@ -419,7 +429,8 @@ Vaults created by earlier firmware (4-digit PIN, single SHA-256) are migrated au
 **Remaining limitations**
 
 - **Offline guessing is slowed, not stopped.** Someone who dumps the flash can still try every 6-digit PIN offline. PBKDF2 makes each guess slower, but 1,000,000 PINs is still within reach of a GPU. The on-device attempt limit does not apply to a flash dump. For real protection against physical attacks, enable ESP32 **flash encryption** (with NVS encryption) and **secure boot**. These are one-way eFuse operations; see [Hardening: flash encryption & secure boot](#hardening-flash-encryption--secure-boot).
-- **The web UI is plain HTTP.** It is protected only by the WPA2 password of the AP.
+- **Physical flash access defeats the attempt limit.** Without flash encryption, anyone who can dump or rewrite the flash can also reset the wrong-PIN counter (or restore an older NVS image) and keep guessing. The full-partition wipe only removes data from the device itself.
+- **The web UI is plain HTTP.** Traffic is protected by the WPA2 password of the AP; the Host check and session token stop cross-site requests and DNS rebinding, but a client already on the AP that can read the page can use the token.
 - **Unlock speed:** `KDF_ITERS` sets how long an unlock takes. More iterations make offline guessing slower but also make unlocking slower. Tune it on your board.
 
 ### Code layout
@@ -433,8 +444,11 @@ include/
   ui_layout.h               shared drawing and hit-test geometry
   keyboard.h                native USB HID keyboard
   status_led.h              optional RGB status LED (LED_RGB_PIN)
+  secure_random.h           secureRandom(): entropy-safe random bytes with the radio on or off
   vault_core.h              crypto + NVS storage (hardware-independent)
   vault_web.h               Wi-Fi AP + web server + HTML single-page app (hardware-independent)
+  vault_sync.h              device sync transport: EC J-PAKE handshake, AES-GCM packet, receipt
+  vault_sync_data.h         sync payload encoding, validation and merge
 src/
   main.cpp                  UI, portrait layout and state machine
 ```
@@ -459,6 +473,8 @@ const char* kbdLabel();
 ```
 
 ### Web API (while the access point is on)
+
+All requests must carry `Host: <AP IP>` (optionally `:80`). All `/api/*` requests must also send the per-session `X-PV-Token` header embedded in the page; otherwise the device answers `403`.
 
 | Method | Path | Purpose |
 |---|---|---|

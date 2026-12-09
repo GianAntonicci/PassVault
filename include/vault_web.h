@@ -12,19 +12,45 @@ extern int        credCount;
 extern bool addCredential(const char*, const char*, const char*, bool, uint8_t);
 extern bool updateCredential(int, const char*, const char*, const char*, uint8_t);
 extern bool deleteCredential(int);
+extern void webBusy(const char* message);
 
 WebServer server(80);
 bool      webRunning = false;
 char      webPass[AP_PASS_LEN + 1] = "";
 unsigned long webLastRequest = 0;
 
-void webTouch() {
-  webLastRequest = millis();
-  server.sendHeader("Cache-Control", "no-store");
+char      webToken[33] = "";
+const char* WEB_HEADER_KEYS[] = { "X-PV-Token" };
+const char WEB_TOKEN_MARKER[] = "@@PV_TOKEN@@";
+const char WEB_CSP[] = "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                       "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
+
+bool webHostAllowed() {
+  String host = server.hostHeader();
+  String ip = WiFi.softAPIP().toString();
+  return host == ip || host == ip + ":80";
 }
 
-String jsonEsc(const char* s) {
-  String out;
+bool webTokenValid() {
+  String token = server.header("X-PV-Token");
+  return strlen(webToken) == 32 && token.length() == 32 &&
+         ctEqual((const uint8_t*)token.c_str(), (const uint8_t*)webToken, 32);
+}
+
+bool webAccept(bool api = true) {
+  server.sendHeader("Cache-Control", "no-store");
+  server.sendHeader("X-Frame-Options", "DENY");
+  server.sendHeader("X-Content-Type-Options", "nosniff");
+  server.sendHeader("Content-Security-Policy", WEB_CSP);
+  if (!webHostAllowed() || (api && !webTokenValid())) {
+    server.send(403, "application/json", "{\"ok\":false,\"err\":\"forbidden\"}");
+    return false;
+  }
+  webLastRequest = millis();
+  return true;
+}
+
+void jsonEscAppend(String& out, const char* s) {
   while (*s) {
     switch (*s) {
       case '"':  out += "\\\""; break;
@@ -32,10 +58,22 @@ String jsonEsc(const char* s) {
       case '\n': out += "\\n";  break;
       case '\r': out += "\\r";  break;
       case '\t': out += "\\t";  break;
-      default:   out += *s;
+      default:
+        if ((uint8_t)*s < 0x20) {
+          char code[7];
+          snprintf(code, sizeof(code), "\\u%04x", (uint8_t)*s);
+          out += code;
+        } else {
+          out += *s;
+        }
     }
     s++;
   }
+}
+
+String jsonEsc(const char* s) {
+  String out;
+  jsonEscAppend(out, s);
   return out;
 }
 
@@ -157,6 +195,8 @@ input:focus{outline:none;border-color:#0ff}
   <input type="file" id="b-file" accept=".json,application/json" style="display:none" onchange="doImport(this)">
 </div>
 <script>
+const PV_TOKEN='@@PV_TOKEN@@';
+function api(url,options={}){return fetch(url,{...options,headers:{...(options.headers||{}),'X-PV-Token':PV_TOKEN}})}
 let ui={strings:{load_error:'Erro ao carregar',language_error:'Erro ao salvar idioma'}};
 let currentLanguage=0;
 function tr(key){return ui.strings[key]||key}
@@ -178,11 +218,11 @@ function applyLanguage(data){
   }
 }
 function loadLanguage(){
-  return fetch('/api/language').then(r=>{if(!r.ok)throw 0;return r.json()}).then(applyLanguage);
+  return api('/api/language').then(r=>{if(!r.ok)throw 0;return r.json()}).then(applyLanguage);
 }
 function saveLanguage(){
   const select=document.getElementById('language');select.disabled=true;
-  return fetch('/api/language',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  return api('/api/language',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:'language='+select.value}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(data=>{
       applyLanguage(data);msg(tr('language_saved'),true);load();
     }).catch(()=>{select.value=String(currentLanguage);msg(tr('language_error'),false)})
@@ -196,7 +236,7 @@ function msg(t,ok){const m=document.getElementById('msg');m.textContent=t;
   m.className=ok?'ok-msg':'err-msg';m.style.display='block';
   setTimeout(()=>m.style.display='none',2500)}
 function load(){
-  fetch('/api/list').then(r=>r.json()).then(d=>{
+  api('/api/list').then(r=>r.json()).then(d=>{
     let h='',previous=-1;d.forEach(c=>{
       const type=Number.isInteger(c.category)&&c.category>=0&&c.category<typeKeys.length?c.category:0;
       if(document.getElementById('sort').value==='3'&&previous!==type){
@@ -211,20 +251,20 @@ function load(){
   }).catch(()=>msg(tr('load_error'),false));
 }
 function loadSort(){
-  return fetch('/api/sort').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  return api('/api/sort').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
     document.getElementById('sort').value=String(d.mode);
   });
 }
 function saveSort(){
   const select=document.getElementById('sort');select.disabled=true;
-  fetch('/api/sort',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  api('/api/sort',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:'mode='+select.value}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(()=>load())
     .catch(()=>{msg(tr('sort_error'),false);return loadSort()})
     .catch(()=>msg(tr('sort_load_error'),false)).finally(()=>{select.disabled=false});
 }
 function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
 function showDetail(id){
-  fetch('/api/get?id='+id).then(r=>r.json()).then(c=>{
+  api('/api/get?id='+id).then(r=>r.json()).then(c=>{
     selId=id;selFavorite=c.favorite;selCategory=c.category;
     document.getElementById('d-category').textContent=tr(typeKeys[selCategory]);
     document.getElementById('d-category').style.color=typeColors[selCategory];
@@ -239,7 +279,7 @@ function showDetail(id){
 }
 function favoriteCred(){
   const id=selId;
-  fetch('/api/favorite',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  api('/api/favorite',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:'id='+id+'&favorite='+(selFavorite?'0':'1')}).then(r=>r.json()).then(d=>{
       if(!d.ok)throw 0;
       load();if(selId===id)showDetail(id);
@@ -256,7 +296,7 @@ function editCred(){
   document.getElementById('detail').style.display='none';
 }
 function delCred(){if(!confirm(tr('delete_confirm')))return;
-  fetch('/api/del?id='+selId,{method:'POST'}).then(r=>r.json()).then(d=>{
+  api('/api/del?id='+selId,{method:'POST'}).then(r=>r.json()).then(d=>{
     msg(d.ok?tr('deleted'):tr('error'),d.ok);closeDetail();load();
   }).catch(()=>msg(tr('error'),false));
 }
@@ -284,22 +324,32 @@ function genPass(){
   document.getElementById('f-pass').value=out.join('');
 }
 function closeForm(){document.getElementById('form-area').style.display='none'}
+const fieldErrors={empty:'fill_all',length:'invalid_length',pipe:'invalid_pipe',control:'invalid_control'};
+function utf8Length(s){return encodeURIComponent(s).replace(/%[0-9A-F]{2}/g,'x').length}
+function credError(n,u,p){
+  if(!n||!u||!p)return 'empty';
+  if(utf8Length(n)>32||utf8Length(u)>64||utf8Length(p)>64)return 'length';
+  if(/[\x00-\x1f\x7f]/.test(n+u+p))return 'control';
+  if(n.includes('|')||u.includes('|'))return 'pipe';
+  return '';
+}
 function saveCred(){
   const n=document.getElementById('f-name').value.trim();
   const u=document.getElementById('f-user').value.trim();
   const p=document.getElementById('f-pass').value.trim();
   const id=parseInt(document.getElementById('f-id').value);
-  if(!n||!u||!p){msg(tr('fill_all'),false);return}
+  const invalid=credError(n,u,p);
+  if(invalid){msg(tr(fieldErrors[invalid]),false);return}
   const body='id='+id+'&name='+encodeURIComponent(n)+'&user='+
     encodeURIComponent(u)+'&pass='+encodeURIComponent(p)+'&category='+document.getElementById('f-category').value;
-  fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
-    .then(r=>r.json()).then(d=>{if(!d.ok)throw 0;msg(tr('saved'),true);closeForm();load();
-  }).catch(()=>msg(tr('error'),false));
+  api('/api/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+    .then(r=>r.json()).then(d=>{if(!d.ok)throw d.err;msg(tr('saved'),true);closeForm();load();
+  }).catch(e=>msg(tr(fieldErrors[e]||'error'),false));
 }
-function backupPw(){const p=document.getElementById('b-pw').value;
-  if(p.length<8){msg(tr('backup_short'),false);return null}return p}
-function doExport(){const p=backupPw();if(!p)return;msg(tr('generating'),true);
-  fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+function backupPw(min){const p=document.getElementById('b-pw').value;
+  if(p.length<min){msg(tr(min>8?'backup_short':'backup_wrong'),false);return null}return p}
+function doExport(){const p=backupPw(12);if(!p)return;msg(tr('backup_generating'),true);
+  api('/api/export',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:'pw='+encodeURIComponent(p)}).then(r=>{if(!r.ok)throw 0;return r.blob()}).then(b=>{
     const a=document.createElement('a');a.href=URL.createObjectURL(b);
     a.download='passvault-backup-'+new Date().toISOString().slice(0,10)+'.json';
@@ -307,14 +357,14 @@ function doExport(){const p=backupPw();if(!p)return;msg(tr('generating'),true);
     msg(tr('export_done'),true)}).catch(()=>msg(tr('export_error'),false));
 }
 function doImport(inp){const f=inp.files[0];inp.value='';if(!f)return;
-  const p=backupPw();if(!p)return;
+  const p=backupPw(8);if(!p)return;
   f.text().then(t=>{const j=JSON.parse(t);
     if(j.app!=='PassVault'||(j.v!==1&&j.v!==2&&j.v!==3)||!Array.isArray(j.creds))throw 0;
     let body='pw='+encodeURIComponent(p)+'&v='+j.v+'&iter='+j.iter+'&salt='+j.salt+'&ver='+j.ver+
       '&mac='+j.mac+'&n='+j.creds.length;
     j.creds.forEach((c,i)=>body+='&c'+i+'='+encodeURIComponent(c));
     msg(tr('importing'),true);
-    return fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+    return api('/api/import',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
   }).then(r=>r.json()).then(d=>{
     if(d.ok){msg(tr('import_result').replace('{added}',d.added).replace('{skipped}',d.skipped),true);load()}
     else msg(d.err==='pw'?tr('backup_wrong'):tr('invalid_file'),false);
@@ -327,12 +377,24 @@ loadLanguage().then(()=>loadSort()).then(()=>load()).catch(()=>msg(tr('load_erro
 )rawliteral";
 
 void handleRoot() {
-  webTouch();
-  server.send_P(200, "text/html", PAGE_HTML);
+  if (!webAccept(false)) return;
+  const char* marker = strstr(PAGE_HTML, WEB_TOKEN_MARKER);
+  if (!marker) { server.send(500, "text/plain", ""); return; }
+  size_t head = marker - PAGE_HTML, markerLen = strlen(WEB_TOKEN_MARKER);
+  server.setContentLength(strlen(PAGE_HTML) - markerLen + strlen(webToken));
+  server.send(200, "text/html", "");
+  server.sendContent(PAGE_HTML, head);
+  server.sendContent(webToken, strlen(webToken));
+  server.sendContent(marker + markerLen);
+}
+
+void handleNotFound() {
+  webAccept(false);
+  server.send(404, "text/plain", "");
 }
 
 void handleList() {
-  webTouch();
+  if (!webAccept()) return;
   String json = "[";
   for (int position = 0; position < credCount; position++) {
     int i = credentialDisplayIndex(position);
@@ -345,15 +407,16 @@ void handleList() {
   }
   json += "]";
   server.send(200, "application/json", json);
+  wipeString(json);
 }
 
 void handleLanguageGet() {
-  webTouch();
+  if (!webAccept()) return;
   server.send(200, "application/json", LANGUAGE_WEB_JSON[activeLanguage]);
 }
 
 void handleLanguageSave() {
-  webTouch();
+  if (!webAccept()) return;
   String value = server.arg("language");
   if (value.length() != 1 || value[0] < '0' || value[0] >= '0' + LANGUAGE_COUNT) {
     server.send(400, "application/json", "{\"ok\":false}");
@@ -367,12 +430,12 @@ void handleLanguageSave() {
 }
 
 void handleSortGet() {
-  webTouch();
+  if (!webAccept()) return;
   server.send(200, "application/json", "{\"mode\":" + String(credentialSort) + "}");
 }
 
 void handleSortSave() {
-  webTouch();
+  if (!webAccept()) return;
   String mode = server.arg("mode");
   if (mode.length() != 1 || mode[0] < '0' || mode[0] >= '0' + SORT_COUNT) {
     server.send(400, "application/json", "{\"ok\":false}");
@@ -383,33 +446,53 @@ void handleSortSave() {
 }
 
 void handleGet() {
-  webTouch();
+  if (!webAccept()) return;
   if (!server.hasArg("id")) { server.send(400, "application/json", "{\"ok\":false}"); return; }
   int id = server.arg("id").toInt();
   if (id < 0 || id >= credCount) { server.send(404, "application/json", "{\"ok\":false}"); return; }
-  String json = "{\"name\":\"" + jsonEsc(creds[id].name) +
-                "\",\"user\":\"" + jsonEsc(creds[id].user) +
-                "\",\"pass\":\"" + jsonEsc(creds[id].pass) + "\",\"favorite\":" +
-                (creds[id].favorite ? "true" : "false") +
-                ",\"category\":" + String(creds[id].category) + "}";
+  String json;
+  json.reserve(1024);
+  json += "{\"name\":\"";
+  jsonEscAppend(json, creds[id].name);
+  json += "\",\"user\":\"";
+  jsonEscAppend(json, creds[id].user);
+  json += "\",\"pass\":\"";
+  jsonEscAppend(json, creds[id].pass);
+  json += "\",\"favorite\":";
+  json += creds[id].favorite ? "true" : "false";
+  json += ",\"category\":";
+  json += String(creds[id].category);
+  json += "}";
   server.send(200, "application/json", json);
+  wipeString(json);
 }
 
 void handleSave() {
-  webTouch();
+  if (!webAccept()) return;
   if (!server.hasArg("name") || !server.hasArg("user") || !server.hasArg("pass")) {
     server.send(400, "application/json", "{\"ok\":false}");
     return;
   }
+  // WebServer keeps its own copies of the raw request and parsed arguments; those buffers cannot be wiped here.
   String name = server.arg("name");
   String user = server.arg("user");
   String pass = server.arg("pass");
   int id = server.hasArg("id") ? server.arg("id").toInt() : -1;
+  uint8_t error = credentialError(name.c_str(), user.c_str(), pass.c_str());
+  if (!error && (name.length() != strlen(name.c_str()) || user.length() != strlen(user.c_str()) ||
+                 pass.length() != strlen(pass.c_str())))
+    error = FIELD_CONTROL;
+  if (error) {
+    wipeString(name); wipeString(user); wipeString(pass);
+    server.send(400, "application/json", String("{\"ok\":false,\"err\":\"") + FIELD_ERROR_CODES[error] + "\"}");
+    return;
+  }
 
   uint8_t category = CATEGORY_COUNT;
   if (server.hasArg("category")) {
     String value = server.arg("category");
     if (value.length() != 1 || value[0] < '0' || value[0] >= '0' + CATEGORY_COUNT) {
+      wipeString(name); wipeString(user); wipeString(pass);
       server.send(400, "application/json", "{\"ok\":false}");
       return;
     }
@@ -422,11 +505,12 @@ void handleSave() {
     ok = addCredential(name.c_str(), user.c_str(), pass.c_str(), false,
                        category == CATEGORY_COUNT ? uint8_t(CATEGORY_NONE) : category);
   }
+  wipeString(name); wipeString(user); wipeString(pass);
   server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
 void handleFavorite() {
-  webTouch();
+  if (!webAccept()) return;
   String idArg = server.arg("id");
   String value = server.arg("favorite");
   bool valid = idArg.length() > 0 && (value == "0" || value == "1");
@@ -446,7 +530,7 @@ void handleFavorite() {
 }
 
 void handleDel() {
-  webTouch();
+  if (!webAccept()) return;
   if (!server.hasArg("id")) { server.send(400, "application/json", "{\"ok\":false}"); return; }
   int id = server.arg("id").toInt();
   bool ok = deleteCredential(id);
@@ -454,31 +538,36 @@ void handleDel() {
 }
 
 void handleExport() {
-  webTouch();
+  if (!webAccept()) return;
   String pw = server.arg("pw");
-  if (pw.length() < 8) { server.send(400, "application/json", "{\"ok\":false}"); return; }
-  String json = exportBackup(pw.c_str());
-  mbedtls_platform_zeroize((void*)pw.c_str(), pw.length());
+  if (pw.length() < BACKUP_PW_MIN) { wipeString(pw); server.send(400, "application/json", "{\"ok\":false}"); return; }
+  webBusy(tr(TXT_BACKUP_GENERATING));
+  String json = exportBackup(pw.c_str(), backupExportIterations());
+  wipeString(pw);
+  webBusy(nullptr);
   server.sendHeader("Content-Disposition", "attachment; filename=\"passvault-backup.json\"");
   server.send(200, "application/json", json);
 }
 
 void handleImport() {
-  webTouch();
+  if (!webAccept()) return;
   String pw = server.arg("pw");
   int n = server.arg("n").toInt();
-  if (pw.length() < 8 || n < 0 || n > MAX_CREDS) {
+  if (pw.length() < BACKUP_PW_LEGACY_MIN || n < 0 || n > MAX_CREDS) {
+    wipeString(pw);
     server.send(400, "application/json", "{\"ok\":false,\"err\":\"file\"}");
     return;
   }
   static String entries[MAX_CREDS];
   for (int i = 0; i < n; i++) entries[i] = server.arg("c" + String(i));
   int skipped = 0;
+  webBusy(tr(TXT_IMPORTING));
   int r = importBackup(pw.c_str(), server.arg("iter").toInt(), server.arg("salt"),
                        server.arg("ver"), server.arg("mac"), entries, n, &skipped,
                        server.hasArg("v") ? server.arg("v").toInt() : 1);
   for (int i = 0; i < n; i++) entries[i] = "";
-  mbedtls_platform_zeroize((void*)pw.c_str(), pw.length());
+  wipeString(pw);
+  webBusy(nullptr);
   if (r < 0) {
     server.send(200, "application/json", r == -1 ? "{\"ok\":false,\"err\":\"pw\"}"
                                                  : "{\"ok\":false,\"err\":\"file\"}");
@@ -490,26 +579,36 @@ void handleImport() {
 
 void genWebPass() {
   static const char cs[] = "abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXY346789";
-  for (int i = 0; i < AP_PASS_LEN; i++) webPass[i] = cs[esp_random() % (sizeof(cs) - 1)];
+  for (int i = 0; i < AP_PASS_LEN; i++) webPass[i] = cs[secureRandomBelow(sizeof(cs) - 1)];
   webPass[AP_PASS_LEN] = 0;
+}
+
+void genWebToken() {
+  uint8_t raw[16];
+  secureRandom(raw, sizeof(raw));
+  for (size_t i = 0; i < sizeof(raw); i++) snprintf(webToken + i * 2, 3, "%02x", raw[i]);
+  mbedtls_platform_zeroize(raw, sizeof(raw));
 }
 
 void startWeb() {
   genWebPass();
+  genWebToken();
   WiFi.softAP(AP_SSID, webPass, 1, 0, 1);
   webLastRequest = millis();
-  server.on("/",          handleRoot);
-  server.on("/api/list",  handleList);
+  server.collectHeaders(WEB_HEADER_KEYS, 1);
+  server.on("/",          HTTP_GET, handleRoot);
+  server.on("/api/list",  HTTP_GET, handleList);
   server.on("/api/language", HTTP_GET, handleLanguageGet);
   server.on("/api/language", HTTP_POST, handleLanguageSave);
   server.on("/api/sort", HTTP_GET, handleSortGet);
   server.on("/api/sort", HTTP_POST, handleSortSave);
-  server.on("/api/get",   handleGet);
+  server.on("/api/get",   HTTP_GET, handleGet);
   server.on("/api/save",  HTTP_POST, handleSave);
   server.on("/api/favorite", HTTP_POST, handleFavorite);
   server.on("/api/del",   HTTP_POST, handleDel);
   server.on("/api/export", HTTP_POST, handleExport);
   server.on("/api/import", HTTP_POST, handleImport);
+  server.onNotFound(handleNotFound);
   server.begin();
   webRunning = true;
 }
@@ -519,7 +618,8 @@ void stopWeb() {
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_OFF);
   webRunning = false;
-  memset(webPass, 0, sizeof(webPass));
+  mbedtls_platform_zeroize(webPass, sizeof(webPass));
+  mbedtls_platform_zeroize(webToken, sizeof(webToken));
 }
 
 void webTick() {

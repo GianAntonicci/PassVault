@@ -7,7 +7,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "include/vault_core.h").read_text()
 transaction = source[source.index("bool finishPinChange() {"):source.index("void loadLanguagePreference() {")]
-wipe = source[source.index("void storageWipe() {"):source.index("void setupPin(")]
+wipe = source[source.index("bool storageWipe() {"):source.index("void setupPin(")]
+wipe_string = source[source.index("void wipeString("):source.index("bool splitCredential(")]
 support = r'''
 #include <cassert>
 #include <cstdint>
@@ -63,12 +64,23 @@ struct Preferences {
   size_t putString(const char* k, const String& s) { return putBytes(k, s.data(), s.size()); }
 };
 Preferences prefs;
-constexpr int MAX_CREDS = 30, PIN_LEN = 6, PIN_LEN_MAX = 8, VAULT_FORMAT = 2;
+using esp_err_t = int;
+constexpr esp_err_t ESP_OK = 0;
+constexpr const char* NVS_DEFAULT_PART_NAME = "nvs";
+bool storageReady = true, eraseFails = false;
+esp_err_t nvs_flash_erase_partition(const char* name) {
+  assert(std::string(name) == "nvs");
+  if (eraseFails) return 1;
+  disk.clear(); return ESP_OK;
+}
+esp_err_t nvs_flash_init() { return ESP_OK; }
+constexpr int MAX_CREDS = 30, PIN_LEN_MIN = 4, PIN_LEN = 6, PIN_LEN_MAX = 8, VAULT_FORMAT = 2;
+#define log_e(...) ((void)0)
 int credCount = 0;
 uint8_t aesKey[32], salt[16];
 uint8_t creds[128];
 void mbedtls_platform_zeroize(void* p, size_t n) { memset(p, 0, n); }
-void esp_fill_random(void* p, size_t n) { memset(p, 42, n); }
+void secureRandom(void* p, size_t n) { memset(p, 42, n); }
 bool derivePinKey(const char* pin, const uint8_t* s, uint8_t* key, uint8_t* ver) {
   for (int i = 0; i < 32; ++i) { key[i] = pin[i % strlen(pin)] ^ s[i % 16]; ver[i] = key[i] ^ 123; }
   return true;
@@ -161,8 +173,10 @@ int main() {
   seed(2, 6); fail = 8;
   changePin("654321"); fail = -1;
   assert(!disk["pvnext"].empty());
-  storageWipe();
-  assert(disk["pv"].empty() && disk["pvnext"].empty() && credCount == 0);
+  prefs.putUChar("fails", 9); disk["other"]["kept"] = Bytes{1};
+  assert(storageWipe() && disk.empty() && credCount == 0 && !storageReady);
+  seed(2, 6); changePin("654321"); eraseFails = true;
+  assert(!storageWipe() && disk["pv"].empty() && disk["pvnext"].empty());
   std::cout << "PASS: " << scenarios << " power-cut/write-failure scenarios; invalid PIN and corrupt staging/records\n";
 }
 '''
@@ -170,7 +184,7 @@ int main() {
 with tempfile.TemporaryDirectory(prefix="passvault-pin-test-") as temp:
     cpp = Path(temp) / "test.cpp"
     binary = Path(temp) / "test"
-    cpp.write_text(support + transaction + wipe + checks)
+    cpp.write_text(support + wipe_string + transaction + wipe + checks)
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:
         raise SystemExit("A C++17 compiler (clang++ or g++) is required")

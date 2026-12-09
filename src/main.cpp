@@ -58,7 +58,9 @@ char searchBuf[33] = "";
 int  filt[MAX_CREDS];
 int  filtCount = 0;
 
-unsigned long lockoutEnd = 0;
+bool lockoutActive = false;
+unsigned long lockoutStart = 0;
+unsigned long lockoutDuration = 0;
 unsigned long lockoutTick = 0;
 unsigned long lastAction = 0;
 
@@ -185,7 +187,7 @@ void clearPinBuffers() {
   pinPos = 0;
 }
 
-unsigned long lockoutDuration(int fails) {
+unsigned long lockoutMsFor(int fails) {
   if (fails < LOCKOUT_AFTER) return 0;
   unsigned long ms = LOCKOUT_MS;
   for (int i = LOCKOUT_AFTER; i < fails && ms < LOCKOUT_MAX_MS; i++) ms *= 2;
@@ -194,7 +196,8 @@ unsigned long lockoutDuration(int fails) {
 
 void drawLockout() {
   int fails = storageFails();
-  unsigned long left = lockoutEnd > millis() ? (lockoutEnd - millis() + 999) / 1000 : 0;
+  unsigned long elapsed = millis() - lockoutStart;
+  unsigned long left = elapsed < lockoutDuration ? (lockoutDuration - elapsed + 999) / 1000 : 0;
   char buf[128];
 
   tft.setTextDatum(MC_DATUM);
@@ -214,7 +217,9 @@ void drawLockout() {
 
 void startLockout(int fails) {
   cancelScreenFade();
-  lockoutEnd = millis() + lockoutDuration(fails);
+  lockoutStart = millis();
+  lockoutDuration = lockoutMsFor(fails);
+  lockoutActive = true;
   lockoutTick = 0;
   focusBegin(-1);
   tft.fillScreen(C_BG);
@@ -264,7 +269,7 @@ void handlePinTouch(int tx, int ty) {
   }
 
   char digit = npLabels[key][0];
-  if (pinPos < pinLen) {
+  if (pinPos < pinLen && pinPos < PIN_LEN_MAX) {
     pinBuf[pinPos++] = digit;
     pinBuf[pinPos] = 0;
     drawPinBoxes();
@@ -1004,13 +1009,14 @@ void drawSync() {
       syncLine(syncSsid, 36);
       syncLine(syncCode, 60, C_ACCENT);
       syncLine(tr(TXT_SYNC_ENTER_DESTINATION), 84);
-      if (syncPhase == SYNC_WAIT_CONFIRM && syncOffset == sizeof(syncChallenge)) {
+      if (syncPhase == SYNC_WAIT_CONFIRM) {
         syncLine(tr(TXT_SYNC_DESTINATION_CONNECTED), 106);
         btn(10, SYNC_ACTION_Y, SCR_W - 20, 28, tr(TXT_SYNC_CONFIRM_SEND), C_ACCENT);
       } else syncLine(tr(TXT_SYNC_WAIT_DESTINATION), 106);
       break;
     case SYNC_SCANNING: syncLine(tr(TXT_SYNC_SCANNING), 60); break;
-    case SYNC_CONNECTING: syncLine(tr(TXT_SYNC_CONNECTING), 60); break;
+    case SYNC_CONNECTING:
+    case SYNC_HANDSHAKE: syncLine(tr(TXT_SYNC_CONNECTING), 60); break;
     case SYNC_RECEIVING:
       syncLine(tr(TXT_SYNC_WAIT_SEND), 60);
       syncLine(tr(TXT_SYNC_CONFIRM_SOURCE), 86);
@@ -1021,9 +1027,11 @@ void drawSync() {
     case SYNC_FINISHED:
     case SYNC_FAILED: {
       syncLine(syncMessage, 42, syncPhase == SYNC_FAILED ? C_WARN : C_ACCENT);
+      int resultY = 70;
+      if (syncDetail[0]) { syncLine(syncDetail, 64, C_WARN); resultY = 92; }
       char result[64];
-      snprintf(result, sizeof(result), tr(TXT_SYNC_ADDED), syncAdded); syncLine(result, 70);
-      snprintf(result, sizeof(result), tr(TXT_SYNC_SKIPPED), syncSkipped); syncLine(result, 92);
+      snprintf(result, sizeof(result), tr(TXT_SYNC_ADDED), syncAdded); syncLine(result, resultY);
+      snprintf(result, sizeof(result), tr(TXT_SYNC_SKIPPED), syncSkipped); syncLine(result, resultY + 22);
       btn(10, SYNC_SECOND_Y, SCR_W - 20, 28, tr(TXT_SYNC_NEW_SESSION), C_ACCENT);
       break;
     }
@@ -1094,6 +1102,20 @@ void drawWebScreen() {
   focusEnd();
 }
 
+void webBusy(const char* message) {
+  if (!message) {
+    drawWebScreen();
+    return;
+  }
+  cancelScreenFade();
+  focusBegin(-1);
+  tft.fillScreen(C_BG);
+  tft.setTextColor(C_ACCENT, C_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.drawString(message, SCR_W / 2, SCR_H / 2, 2);
+  tft.present();
+}
+
 void closeWeb() {
   stopWeb();
   state = ST_SETTINGS;
@@ -1162,6 +1184,7 @@ void lockDevice() {
 }
 
 void setup() {
+  Serial.enableReboot(false);
   DisplayFrame frame;
 #if PIN_POWER_ON >= 0
   pinMode(PIN_POWER_ON, OUTPUT);
@@ -1226,31 +1249,30 @@ void loop() {
     drawDetailPassword();
   }
 
-  if (lockoutEnd > 0 && millis() < lockoutEnd) {
+  if (lockoutActive && millis() - lockoutStart < lockoutDuration) {
     if (millis() - lockoutTick >= 1000) {
       lockoutTick = millis();
       drawLockout();
     }
     return;
   }
-  if (lockoutEnd > 0) {
-    lockoutEnd = 0;
+  if (lockoutActive) {
+    lockoutActive = false;
     drawPinScreen(tr(TXT_ENTER_PIN));
   }
 
   webTick();
   if (state == ST_SYNC) {
     SyncPhase previous = syncPhase;
-    bool ready = syncPhase == SYNC_WAIT_CONFIRM && syncOffset == sizeof(syncChallenge);
     syncTick();
-    if (previous != syncPhase || ready != (syncPhase == SYNC_WAIT_CONFIRM && syncOffset == sizeof(syncChallenge))) drawSync();
+    if (previous != syncPhase) drawSync();
     if ((syncPhase == SYNC_CHOOSE || syncPhase == SYNC_FINISHED || syncPhase == SYNC_FAILED) &&
         millis() - lastAction >= autoLockMs) { lockDevice(); return; }
   }
 
   if (state == ST_WEB && webShownLanguage != activeLanguage) drawWebScreen();
 
-  if (state == ST_WEB && millis() - max(lastAction, webLastRequest) > WEB_IDLE_MS) {
+  if (state == ST_WEB && millis() - lastAction > WEB_IDLE_MS && millis() - webLastRequest > WEB_IDLE_MS) {
     stopWeb();
     lockDevice();
     return;

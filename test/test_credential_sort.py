@@ -13,6 +13,8 @@ web = (root / 'include/vault_web.h').read_text()
 api = (web[web.index('void handleSave() {'):web.index('void handleFavorite() {')]
        + web[web.index('void handleSortSave() {'):web.index('void handleGet() {')])
 crud = source[source.index('void saveSingleCred(int idx) {'):source.index('#define BACKUP_ITERS_MIN')]
+count = source[source.index('int storedCount('):source.index('String encryptData(')]
+escape = web[web.index('void jsonEscAppend('):web.index('const char PAGE_HTML')]
 support = r'''
 #include <cassert>
 #include <cstdint>
@@ -24,6 +26,8 @@ support = r'''
 #include <iostream>
 #include <vector>
 #include <cctype>
+#include <algorithm>
+using std::min;
 struct String : std::string {
   using std::string::string;
   String(std::string s) : std::string(s) {}
@@ -63,13 +67,13 @@ struct WebServerFake {
   String arg(const char* name) { return args[name]; }
   void send(int code, const char*, const String& text) { status=code;response=text; }
 } server;
-void webTouch() {}
+bool webAccept(bool = true) { return true; }
 constexpr int MAX_CREDS=30;
 std::vector<String> encrypted;
 String encryptData(const char* s, const uint8_t* = nullptr) { encrypted.emplace_back(s);return String(s); }
 String decryptData(const String& s, const uint8_t* = nullptr) { return s; }
 constexpr int KDF_ITERS=20000;
-void esp_fill_random(void* p, size_t n) { memset(p,42,n); }
+void secureRandom(void* p, size_t n) { memset(p,42,n); }
 bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) { return memcmp(a,b,n)==0; }
 void deriveBackupKeys(const char*, const uint8_t*, int, uint8_t* key, uint8_t* ver, uint8_t* mac) {
   memset(key,1,32);memset(ver,2,32);memset(mac,3,32);
@@ -82,6 +86,7 @@ void backupMac(const uint8_t*, const String& seed, const String* entries, int n,
   for(int i=0;i<32;i++) out[i]=uint8_t(h >> ((i%4)*8));
 }
 void mbedtls_platform_zeroize(void* p, size_t n) { memset(p,0,n); }
+#define log_e(...) ((void)0)
 '''
 checks = r'''
 void order(std::initializer_list<int> expected) {
@@ -160,8 +165,9 @@ int main() {
   for(int type=0;type<CATEGORY_COUNT;type++)
     assert(addCredential(("account"+std::to_string(type)).c_str(),"user","p|with|pipes",type%2,type));
   encrypted.clear();
-  String json=exportBackup("backup-password");
+  String json=exportBackup("backup-password",120000);
   assert(json.find("\"v\":3")!=std::string::npos);
+  assert(json.find("\"iter\":120000,")!=std::string::npos);
   assert(encrypted.size()==CATEGORY_COUNT);
   for(int type=0;type<CATEGORY_COUNT;type++)
     assert(encrypted[type]==std::to_string(type)+"|"+std::to_string(type%2)+"|account"+std::to_string(type)+"|user|p|with|pipes");
@@ -175,6 +181,11 @@ int main() {
   prefs=Preferences{};credCount=0;int skipped=0;
   assert(importBackup("pw",KDF_ITERS,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==CATEGORY_COUNT);
   assert(skipped==0);
+  prefs=Preferences{};credCount=0;
+  assert(importBackup("pw",BACKUP_ITERS_MAX,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==CATEGORY_COUNT);
+  assert(importBackup("pw",BACKUP_ITERS_MAX+1,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==-2);
+  prefs=Preferences{};credCount=0;
+  assert(importBackup("pw",KDF_ITERS,saltHex,verHex,macHex,entries,CATEGORY_COUNT,&skipped,3)==CATEGORY_COUNT);
   memset(creds,0,sizeof(creds));loadCredentials();
   for(int i=0;i<CATEGORY_COUNT;i++) {
     assert(creds[i].category==i && creds[i].favorite==bool(i%2));
@@ -212,16 +223,33 @@ int main() {
     server.args["category"]=String(type);handleSave();
     assert(server.status==200 && creds[0].category==type);
   }
+  struct { const char *name, *user, *pass, *err; } invalidFields[] = {
+    {"", "u", "p", "empty"}, {"n", "", "p", "empty"}, {"n", "u", "", "empty"},
+    {"bad|name", "u", "p", "pipe"}, {"n", "bad|user", "p", "pipe"},
+    {"tab\tname", "u", "p", "control"}, {"n", "u", "line\nbreak", "control"},
+    {"123456789012345678901234567890123", "u", "p", "length"}};
+  for(auto& f:invalidFields) {
+    server.args={{"id","-1"},{"name",f.name},{"user",f.user},{"pass",f.pass}};handleSave();
+    assert(server.status==400 && credCount==1 && server.response==String("{\"ok\":false,\"err\":\"")+f.err+"\"}");
+  }
+  server.args={{"id","-1"},{"name","n"},{"user","u"},{"pass",String(std::string("nul\0byte",8))}};handleSave();
+  assert(server.status==400 && credCount==1);
+  server.args={{"id","0"},{"name","Account"},{"user","u"},{"pass","p|ipe"}};handleSave();
+  assert(server.status==200 && std::string(creds[0].pass)=="p|ipe");
+  assert(!addCredential("bad|name","u","p") && !updateCredential(0,"n","u\x01","p"));
   server.args={{"mode","3"}};handleSortSave();
   assert(server.status==200 && credentialSort==SORT_CATEGORY);
   server.args["mode"]="4";handleSortSave();assert(server.status==400);
+  prefs=Preferences{};prefs.putInt("cnt",MAX_CREDS+50);loadCredentials();assert(credCount==MAX_CREDS);
+  prefs.putInt("cnt",-3);loadCredentials();assert(credCount==0);
+  assert(jsonEsc("a\"b\\c\n\r\t\x01\x1f\x7f") == String("a\\\"b\\\\c\\n\\r\\t\\u0001\\u001f\x7f"));
   std::cout << "PASS: API category validation and legacy clients; backup v1/v2/v3 compatibility, version binding, all categories, favorites, duplicates, passwords with pipes, malformed input; categories, groups, edits, deletion, missing/invalid types, write failures;  sorting, favorites, stable IDs, edits, usage persistence, legacy records, deletion, full vault and write failures\n";
 }
 '''
 with tempfile.TemporaryDirectory(prefix='passvault-sort-test-') as temp:
     cpp = Path(temp) / 'test.cpp'
     binary = Path(temp) / 'test'
-    cpp.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + settings + crud + backup + api + checks)
+    cpp.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + settings + count + crud + backup + escape + api + checks)
     compiler = shutil.which('clang++') or shutil.which('g++')
     if not compiler:
         raise SystemExit('A C++17 compiler is required')

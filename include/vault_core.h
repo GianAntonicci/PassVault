@@ -2,6 +2,7 @@
 #define VAULT_CORE_H
 
 #include <Preferences.h>
+#include <nvs_flash.h>
 #include <mbedtls/aes.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/pkcs5.h>
@@ -9,6 +10,7 @@
 #include <mbedtls/platform_util.h>
 #include "config.h"
 #include "localization.h"
+#include "secure_random.h"
 
 enum CredentialCategory : uint8_t {
   CATEGORY_NONE, CATEGORY_SOCIAL, CATEGORY_EMAIL, CATEGORY_BANK, CATEGORY_WORK, CATEGORY_COUNT
@@ -134,6 +136,35 @@ String hashPinV1(const char* pin) {
   return hex;
 }
 
+constexpr size_t CIPHER_HEX_MAX = 512;
+
+int storedCount(Preferences& store) {
+  int count = store.getInt("cnt", 0);
+  if (count >= 0 && count <= MAX_CREDS) return count;
+  log_e("Corrupted credential count %d", count);
+  return count < 0 ? 0 : MAX_CREDS;
+}
+
+constexpr size_t CRED_PLAIN_MAX = sizeof(Credential::name) + sizeof(Credential::user) + sizeof(Credential::pass);
+
+void wipeString(String& value) {
+  if (value.length()) mbedtls_platform_zeroize((void*)value.c_str(), value.length());
+  value.clear();
+}
+
+bool splitCredential(const char* plain, Credential& out) {
+  const char* p1 = strchr(plain, '|');
+  const char* p2 = p1 ? strchr(p1 + 1, '|') : nullptr;
+  if (!p1 || !p2) return false;
+  size_t nameLen = min((size_t)(p1 - plain), sizeof(out.name) - 1);
+  size_t userLen = min((size_t)(p2 - p1 - 1), sizeof(out.user) - 1);
+  size_t passLen = min(strlen(p2 + 1), sizeof(out.pass) - 1);
+  memcpy(out.name, plain, nameLen); out.name[nameLen] = 0;
+  memcpy(out.user, p1 + 1, userLen); out.user[userLen] = 0;
+  memcpy(out.pass, p2 + 1, passLen); out.pass[passLen] = 0;
+  return true;
+}
+
 String encryptData(const char* plain, const uint8_t* key = aesKey) {
   size_t pLen = strlen(plain);
   uint8_t pad = 16 - (pLen % 16);
@@ -143,7 +174,7 @@ String encryptData(const char* plain, const uint8_t* key = aesKey) {
   memset(buf + pLen, pad, pad);
 
   uint8_t iv[16];
-  esp_fill_random(iv, 16);
+  secureRandom(iv, 16);
 
   mbedtls_aes_context aes;
   mbedtls_aes_init(&aes);
@@ -166,9 +197,10 @@ String encryptData(const char* plain, const uint8_t* key = aesKey) {
 }
 
 String decryptData(const String& hexData, const uint8_t* key = aesKey) {
-  if (hexData.length() < 34) return "";
+  if (hexData.length() < 64 || hexData.length() > CIPHER_HEX_MAX || hexData.length() % 32 != 0) return "";
   size_t totalBytes = hexData.length() / 2;
   uint8_t* raw = (uint8_t*)malloc(totalBytes);
+  if (!raw) return "";
   for (size_t i = 0; i < totalBytes; i++) {
     char h[3] = { hexData[i*2], hexData[i*2+1], 0 };
     raw[i] = strtoul(h, NULL, 16);
@@ -194,6 +226,11 @@ String decryptData(const String& hexData, const uint8_t* key = aesKey) {
   }
   size_t plainLen = cLen - pad;
   char* plain = (char*)malloc(plainLen + 1);
+  if (!plain) {
+    mbedtls_platform_zeroize(raw, totalBytes);
+    free(raw);
+    return "";
+  }
   memcpy(plain, cipher, plainLen);
   plain[plainLen] = 0;
   String result(plain);
@@ -245,7 +282,7 @@ void saveSingleCred(int idx);
 
 void finishMigration() {
   if (!prefs.isKey("pv2")) return;
-  int n = prefs.getInt("cnt", 0);
+  int n = storedCount(prefs);
   for (int i = 0; i < n; i++) {
     char mk[5], ck[5];
     sprintf(mk, "m%d", i);
@@ -265,7 +302,7 @@ bool finishPinChange() {
   uint8_t newSalt[16], verifier[32];
   int count = next.getInt("cnt", -1);
   uint8_t length = next.getUChar("plen", 0);
-  bool ok = count >= 0 && count <= MAX_CREDS && length > 0 && length <= PIN_LEN_MAX &&
+  bool ok = count >= 0 && count <= MAX_CREDS && length >= PIN_LEN_MIN && length <= PIN_LEN_MAX &&
             next.getBytes("salt2", newSalt, sizeof(newSalt)) == sizeof(newSalt) &&
             next.getBytes("pv2", verifier, sizeof(verifier)) == sizeof(verifier);
   for (int i = 0; ok && i < count; i++) {
@@ -303,7 +340,7 @@ PinChangeResult changePin(const char* pin) {
   Preferences next;
   if (!next.begin("pvnext", false)) return PIN_CHANGE_FAILED;
   uint8_t newSalt[16], key[32], verifier[32];
-  esp_fill_random(newSalt, sizeof(newSalt));
+  secureRandom(newSalt, sizeof(newSalt));
   bool ok = next.clear() && derivePinKey(pin, newSalt, key, verifier);
   for (int i = 0; ok && i < credCount; i++) {
     char name[5]; snprintf(name, sizeof(name), "c%d", i);
@@ -318,7 +355,7 @@ PinChangeResult changePin(const char* pin) {
       ok = encrypted.length() >= 64 && encrypted.length() % 32 == 0 &&
            next.putString(name, encrypted) == encrypted.length();
     }
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    wipeString(plain);
   }
   if (ok) ok = next.putInt("cnt", credCount) == sizeof(int32_t);
   if (ok) ok = next.putUChar("plen", length) == sizeof(uint8_t);
@@ -361,7 +398,10 @@ bool storageHasPin() {
 }
 
 int storagePinLen() {
-  return prefs.getUChar("plen", prefs.isKey("pin") ? 4 : PIN_LEN);
+  int length = prefs.getUChar("plen", prefs.isKey("pin") ? PIN_LEN_MIN : PIN_LEN);
+  if (length >= PIN_LEN_MIN && length <= PIN_LEN_MAX) return length;
+  log_e("Corrupted PIN length %d", length);
+  return PIN_LEN;
 }
 
 int storageFails() {
@@ -378,18 +418,25 @@ void storageResetFails() {
   if (storageFails()) prefs.putUChar("fails", 0);
 }
 
-void storageWipe() {
-  prefs.clear();
-  Preferences next;
-  if (next.begin("pvnext", false)) { next.clear(); next.end(); }
+bool storageWipe() {
   mbedtls_platform_zeroize(aesKey, sizeof(aesKey));
   mbedtls_platform_zeroize(creds, sizeof(creds));
   credCount = 0;
+  storageReady = false;
+  prefs.end();
+  esp_err_t erased = nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME);
+  esp_err_t initialized = nvs_flash_init();
+  if (erased == ESP_OK && initialized == ESP_OK) return true;
+  log_e("NVS erase failed: %d/%d", erased, initialized);
+  if (prefs.begin("pv", false)) prefs.clear();
+  Preferences next;
+  if (next.begin("pvnext", false)) { next.clear(); next.end(); }
+  return false;
 }
 
 void setupPin(const char* pin) {
   uint8_t verifier[32];
-  esp_fill_random(salt, 16);
+  secureRandom(salt, 16);
   deriveKeyV2(pin, verifier);
   prefs.putUChar("plen", strlen(pin));
   prefs.putUChar("ver", VAULT_FORMAT);
@@ -401,14 +448,15 @@ void setupPin(const char* pin) {
 void migrateV1(const char* pin) {
   loadCredentials();
   uint8_t verifier[32];
-  esp_fill_random(salt, 16);
+  secureRandom(salt, 16);
   deriveKeyV2(pin, verifier);
   for (int i = 0; i < credCount; i++) {
-    String plain = String(creds[i].name) + "|" + creds[i].user + "|" + creds[i].pass;
+    char plain[CRED_PLAIN_MAX];
+    snprintf(plain, sizeof(plain), "%s|%s|%s", creds[i].name, creds[i].user, creds[i].pass);
     char mk[5];
     sprintf(mk, "m%d", i);
-    prefs.putString(mk, encryptData(plain.c_str()));
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    prefs.putString(mk, encryptData(plain));
+    mbedtls_platform_zeroize(plain, sizeof(plain));
   }
   prefs.putUChar("plen", strlen(pin));
   prefs.putUChar("ver", VAULT_FORMAT);
@@ -420,9 +468,11 @@ void migrateV1(const char* pin) {
 
 bool verifyPin(const char* pin) {
   if (prefs.isKey("pv2")) {
-    prefs.getBytes("salt2", salt, 16);
     uint8_t stored[32], verifier[32];
-    prefs.getBytes("pv2", stored, 32);
+    if (prefs.getBytes("salt2", salt, 16) != 16 || prefs.getBytes("pv2", stored, 32) != 32) {
+      log_e("Corrupted PIN verifier");
+      return false;
+    }
     deriveKeyV2(pin, verifier);
     bool ok = ctEqual(stored, verifier, 32);
     mbedtls_platform_zeroize(verifier, sizeof(verifier));
@@ -430,9 +480,9 @@ bool verifyPin(const char* pin) {
     return ok;
   }
 
-  prefs.getBytes("salt", salt, 16);
+  if (prefs.getBytes("salt", salt, 16) != 16) return false;
   String stored = prefs.getString("pin", "");
-  if (stored.length() == 0) return false;
+  if (stored.length() != 64) return false;
   String h = hashPinV1(pin);
   if (h.length() != stored.length() ||
       !ctEqual((const uint8_t*)h.c_str(), (const uint8_t*)stored.c_str(), h.length()))
@@ -443,11 +493,10 @@ bool verifyPin(const char* pin) {
 }
 
 void saveSingleCred(int idx) {
-  String plain = String(creds[idx].name) + "|" +
-                 String(creds[idx].user) + "|" +
-                 String(creds[idx].pass);
-  String enc = encryptData(plain.c_str());
-  mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+  char plain[CRED_PLAIN_MAX];
+  snprintf(plain, sizeof(plain), "%s|%s|%s", creds[idx].name, creds[idx].user, creds[idx].pass);
+  String enc = encryptData(plain);
+  mbedtls_platform_zeroize(plain, sizeof(plain));
   char key[4];
   sprintf(key, "c%d", idx);
   prefs.putString(key, enc);
@@ -460,7 +509,7 @@ void saveSingleCred(int idx) {
 }
 
 void loadCredentials() {
-  credCount = prefs.getInt("cnt", 0);
+  credCount = storedCount(prefs);
   for (int i = 0; i < credCount; i++) {
     char key[4];
     sprintf(key, "f%d", i);
@@ -474,17 +523,30 @@ void loadCredentials() {
     String enc = prefs.getString(key, "");
     if (enc.length() == 0) continue;
     String plain = decryptData(enc);
-    int p1 = plain.indexOf('|');
-    int p2 = plain.indexOf('|', p1 + 1);
-    if (p1 < 0 || p2 < 0) continue;
-    strncpy(creds[i].name, plain.substring(0, p1).c_str(), 32);
-    creds[i].name[32] = 0;
-    strncpy(creds[i].user, plain.substring(p1+1, p2).c_str(), 64);
-    creds[i].user[64] = 0;
-    strncpy(creds[i].pass, plain.substring(p2+1).c_str(), 64);
-    creds[i].pass[64] = 0;
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    splitCredential(plain.c_str(), creds[i]);
+    wipeString(plain);
   }
+}
+
+enum CredentialFieldError : uint8_t { FIELD_OK, FIELD_EMPTY, FIELD_LENGTH, FIELD_PIPE, FIELD_CONTROL };
+const char* const FIELD_ERROR_CODES[] = { "", "empty", "length", "pipe", "control" };
+
+uint8_t credentialFieldError(const char* value, size_t maxLength, bool allowPipe) {
+  size_t length = strlen(value);
+  if (!length) return FIELD_EMPTY;
+  if (length > maxLength) return FIELD_LENGTH;
+  for (const char* c = value; *c; c++) {
+    if ((uint8_t)*c < 0x20 || *c == 0x7f) return FIELD_CONTROL;
+    if (*c == '|' && !allowPipe) return FIELD_PIPE;
+  }
+  return FIELD_OK;
+}
+
+uint8_t credentialError(const char* name, const char* user, const char* pass) {
+  uint8_t error = credentialFieldError(name, 32, false);
+  if (!error) error = credentialFieldError(user, 64, false);
+  if (!error) error = credentialFieldError(pass, 64, true);
+  return error;
 }
 
 bool setCredentialCategory(int idx, uint8_t category) {
@@ -497,7 +559,8 @@ bool setCredentialCategory(int idx, uint8_t category) {
 
 bool addCredential(const char* name, const char* user, const char* pass, bool favorite = false,
                    uint8_t category = CATEGORY_NONE) {
-  if (credCount >= MAX_CREDS || !setCredentialCategory(credCount, category)) return false;
+  if (credCount >= MAX_CREDS || credentialError(name, user, pass) ||
+      !setCredentialCategory(credCount, category)) return false;
   strncpy(creds[credCount].name, name, 32); creds[credCount].name[32] = 0;
   strncpy(creds[credCount].user, user, 64); creds[credCount].user[64] = 0;
   strncpy(creds[credCount].pass, pass, 64); creds[credCount].pass[64] = 0;
@@ -511,7 +574,7 @@ bool addCredential(const char* name, const char* user, const char* pass, bool fa
 
 bool updateCredential(int idx, const char* name, const char* user, const char* pass,
                       uint8_t category = CATEGORY_COUNT) {
-  if (idx < 0 || idx >= credCount) return false;
+  if (idx < 0 || idx >= credCount || credentialError(name, user, pass)) return false;
   if (category != CATEGORY_COUNT && !setCredentialCategory(idx, category)) return false;
   strncpy(creds[idx].name, name, 32); creds[idx].name[32] = 0;
   strncpy(creds[idx].user, user, 64); creds[idx].user[64] = 0;
@@ -579,6 +642,10 @@ bool deleteCredential(int idx) {
 
 #define BACKUP_ITERS_MIN  1000
 #define BACKUP_ITERS_MAX  200000
+#define BACKUP_TARGET_MS  4000
+#define BACKUP_PROBE_ITERS 2000
+#define BACKUP_PW_MIN     12
+#define BACKUP_PW_LEGACY_MIN 8
 
 String bytesToHex(const uint8_t* b, size_t n) {
   String hex = "";
@@ -608,6 +675,18 @@ void deriveBackupKeys(const char* pw, const uint8_t* bsalt, int iters,
   mbedtls_platform_zeroize(master, sizeof(master));
 }
 
+int backupExportIterations() {
+  uint8_t probeSalt[16] = {}, out[32];
+  unsigned long started = micros();
+  mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, (const uint8_t*)"PassVault", 9,
+                                probeSalt, sizeof(probeSalt), BACKUP_PROBE_ITERS, sizeof(out), out);
+  unsigned long elapsed = max(1UL, micros() - started);
+  uint64_t scaled = (uint64_t)BACKUP_PROBE_ITERS * BACKUP_TARGET_MS * 1000ULL / elapsed;
+  int iters = scaled >= BACKUP_ITERS_MAX ? BACKUP_ITERS_MAX : max((int)scaled / 1000 * 1000, KDF_ITERS);
+  log_i("Backup KDF probe: %d iterations in %lu us, export uses %d", BACKUP_PROBE_ITERS, elapsed, iters);
+  return iters;
+}
+
 void backupMac(const uint8_t* macKey, const String& saltHex,
                const String* entries, int n, uint8_t* out) {
   mbedtls_md_context_t ctx;
@@ -623,22 +702,23 @@ void backupMac(const uint8_t* macKey, const String& saltHex,
   mbedtls_md_free(&ctx);
 }
 
-String exportBackup(const char* pw) {
+String exportBackup(const char* pw, int iters) {
   uint8_t bsalt[16], key[32], ver[32], macKey[32], mac[32];
-  esp_fill_random(bsalt, 16);
-  deriveBackupKeys(pw, bsalt, KDF_ITERS, key, ver, macKey);
+  secureRandom(bsalt, 16);
+  deriveBackupKeys(pw, bsalt, iters, key, ver, macKey);
   String saltHex = bytesToHex(bsalt, 16);
 
   static String entries[MAX_CREDS];
   for (int i = 0; i < credCount; i++) {
-    String plain = String(creds[i].category) + "|" + (creds[i].favorite ? "1|" : "0|") + creds[i].name +
-                   "|" + creds[i].user + "|" + creds[i].pass;
-    entries[i] = encryptData(plain.c_str(), key);
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    char plain[CRED_PLAIN_MAX + 4];
+    snprintf(plain, sizeof(plain), "%u|%c|%s|%s|%s", (unsigned)creds[i].category,
+             creds[i].favorite ? '1' : '0', creds[i].name, creds[i].user, creds[i].pass);
+    entries[i] = encryptData(plain, key);
+    mbedtls_platform_zeroize(plain, sizeof(plain));
   }
   backupMac(macKey, String("3,") + saltHex, entries, credCount, mac);
 
-  String json = "{\"app\":\"PassVault\",\"v\":3,\"iter\":" + String(KDF_ITERS) +
+  String json = "{\"app\":\"PassVault\",\"v\":3,\"iter\":" + String(iters) +
                 ",\"salt\":\"" + saltHex + "\",\"ver\":\"" + bytesToHex(ver, 32) +
                 "\",\"mac\":\"" + bytesToHex(mac, 32) + "\",\"creds\":[";
   for (int i = 0; i < credCount; i++) {
@@ -668,47 +748,30 @@ int importBackup(const char* pw, int iters, const String& saltHex, const String&
 
   for (int i = 0; i < n; i++) {
     String plain = decryptData(entries[i], key);
+    const char* body = plain.c_str();
     bool favorite = false;
     uint8_t category = CATEGORY_NONE;
+    bool valid = true;
     if (version == 3) {
-      if (plain.length() < 2 || plain[0] < '0' || plain[0] >= '0' + CATEGORY_COUNT || plain[1] != '|') {
-        mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-        (*skipped)++;
-        continue;
-      }
-      category = plain[0] - '0';
-      String payload = plain.substring(2);
-      mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-      plain = payload;
-      mbedtls_platform_zeroize((void*)payload.c_str(), payload.length());
+      valid = body[0] >= '0' && body[0] < '0' + CATEGORY_COUNT && body[1] == '|';
+      if (valid) { category = body[0] - '0'; body += 2; }
     }
-    if (version >= 2) {
-      if (!plain.startsWith("0|") && !plain.startsWith("1|")) {
-        mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-        (*skipped)++;
-        continue;
-      }
-      favorite = plain[0] == '1';
-      String payload = plain.substring(2);
-      mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
-      plain = payload;
-      mbedtls_platform_zeroize((void*)payload.c_str(), payload.length());
+    if (valid && version >= 2) {
+      valid = (body[0] == '0' || body[0] == '1') && body[1] == '|';
+      if (valid) { favorite = body[0] == '1'; body += 2; }
     }
-    int p1 = plain.indexOf('|');
-    int p2 = plain.indexOf('|', p1 + 1);
-    if (p1 > 0 && p2 > p1) {
-      String name = plain.substring(0, p1), user = plain.substring(p1 + 1, p2);
-      String pass = plain.substring(p2 + 1);
+    Credential parsed = {};
+    if (valid && splitCredential(body, parsed) && parsed.name[0]) {
       bool dup = false;
       for (int j = 0; j < credCount && !dup; j++)
-        dup = name == creds[j].name && user == creds[j].user;
-      if (dup || !addCredential(name.c_str(), user.c_str(), pass.c_str(), favorite, category)) (*skipped)++;
+        dup = strcmp(parsed.name, creds[j].name) == 0 && strcmp(parsed.user, creds[j].user) == 0;
+      if (dup || !addCredential(parsed.name, parsed.user, parsed.pass, favorite, category)) (*skipped)++;
       else result++;
-      mbedtls_platform_zeroize((void*)pass.c_str(), pass.length());
     } else {
       (*skipped)++;
     }
-    mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+    mbedtls_platform_zeroize(&parsed, sizeof(parsed));
+    wipeString(plain);
   }
 done:
   mbedtls_platform_zeroize(key, 32);

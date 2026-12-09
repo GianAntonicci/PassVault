@@ -21,20 +21,16 @@ bool syncEncode(uint8_t* data) {
   return true;
 }
 
-bool syncValidField(const uint8_t* p, size_t n, bool required, bool allowPipe = false) {
-  const uint8_t* end = (const uint8_t*)memchr(p, 0, n);
-  if (!end || (required && end == p)) return false;
-  for (const uint8_t* c = p; c < end; c++)
-    if (*c == '|' && !allowPipe) return false;
-  return true;
+bool syncValidField(const uint8_t* p, size_t n, bool allowPipe = false) {
+  return memchr(p, 0, n) && credentialFieldError((const char*)p, n - 1, allowPipe) == FIELD_OK;
 }
 
 bool syncValidData(const uint8_t* data, size_t size) {
   if (size != SYNC_DATA_SIZE || data[0] > MAX_CREDS) return false;
   for (int i = 0; i < data[0]; i++) {
     const uint8_t* p = data + 1 + i * SYNC_ENTRY_SIZE;
-    if (!syncValidField(p, 33, true) || !syncValidField(p + 33, 65, false) ||
-        !syncValidField(p + 98, 65, false, true) || p[163] > 1 || p[164] >= CATEGORY_COUNT)
+    if (!syncValidField(p, 33) || !syncValidField(p + 33, 65) ||
+        !syncValidField(p + 98, 65, true) || p[163] > 1 || p[164] >= CATEGORY_COUNT)
       return false;
   }
   return true;
@@ -47,10 +43,11 @@ bool syncSameAccount(const uint8_t* a, const uint8_t* b) {
 
 bool syncAppend(const uint8_t* p) {
   int idx = credCount;
-  if (idx >= MAX_CREDS) return false;
-  String plain = String((const char*)p) + "|" + (const char*)(p + 33) + "|" + (const char*)(p + 98);
-  String enc = encryptData(plain.c_str());
-  mbedtls_platform_zeroize((void*)plain.c_str(), plain.length());
+  if (idx >= MAX_CREDS || credentialError((const char*)p, (const char*)p + 33, (const char*)p + 98)) return false;
+  char plain[CRED_PLAIN_MAX];
+  snprintf(plain, sizeof(plain), "%s|%s|%s", (const char*)p, (const char*)(p + 33), (const char*)(p + 98));
+  String enc = encryptData(plain);
+  mbedtls_platform_zeroize(plain, sizeof(plain));
   if (!enc.length()) return false;
   char key[8];
   snprintf(key, sizeof(key), "c%d", idx);

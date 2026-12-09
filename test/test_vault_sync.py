@@ -12,6 +12,8 @@ support = support.replace('if(fail)return 0;', 'if(fail || writes++ == failAt)re
 support = support.replace('text[k]=s;return s.size();', 'if(fail || writes++ == failAt)return 0;text[k]=s;return s.size();')
 core = (root / 'include/vault_core.h').read_text()
 struct = core[core.index('enum CredentialCategory'):core.index('Preferences prefs;')]
+fields = core[core.index('enum CredentialFieldError'):core.index('bool setCredentialCategory')]
+fields += core[core.index('constexpr size_t CRED_PLAIN_MAX'):core.index('void wipeString(')]
 production = (root / 'include/vault_sync_data.h').read_text().replace('#include "vault_core.h"', '')
 checks = r'''
 uint8_t data[SYNC_DATA_SIZE];
@@ -45,6 +47,12 @@ int main() {
   assert(!syncValidData(data,sizeof(data)));
   record(1,"valid2");memset(data+1+SYNC_ENTRY_SIZE+98,'x',65);
   assert(!syncValidData(data,sizeof(data)));
+  record(1,"valid2","bad|user");assert(!syncValidData(data,sizeof(data)));
+  record(1,"valid2","");assert(!syncValidData(data,sizeof(data)));
+  record(1,"valid2","user","");assert(!syncValidData(data,sizeof(data)));
+  record(1,"tab\tname");assert(!syncValidData(data,sizeof(data)));
+  record(1,"valid2","user","new\nline");assert(!syncValidData(data,sizeof(data)));
+  record(1,"valid2","user","p|ok");assert(syncValidData(data,sizeof(data)));
   assert(!syncValidData(data,sizeof(data)-1));data[0]=MAX_CREDS+1;
   assert(!syncValidData(data,sizeof(data)));
   reset();data[0]=2;record(0,"new");record(1,"new2");credCount=MAX_CREDS-1;
@@ -80,7 +88,7 @@ int main() {
 '''
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'sync.cpp'
-    src.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + production + checks)
+    src.write_text(support + struct + '\nCredential creds[MAX_CREDS]; int credCount=0;\n' + fields + production + checks)
     exe = Path(tmp) / 'sync'
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', str(src), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
